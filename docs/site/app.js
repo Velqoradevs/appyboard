@@ -250,6 +250,16 @@ if (matchMedia('(hover: hover)').matches) hero.addEventListener('pointermove', f
 var films = new IntersectionObserver(function (x) { x.forEach(function (v) { if (v.isIntersecting && !calm.matches) v.target.play().catch(function () {}); else v.target.pause() }) }, { threshold: .25 })
 $$('video').forEach(function (v) { films.observe(v); if (calm.matches) v.controls = true })
 
+// ---- Instagram and other apps open links in a browser of their own, which often blocks downloads
+if (/Instagram|FBAN|FBAV|FB_IAB|Snapchat|TikTok|BytedanceWebview|musical_ly|MicroMessenger|; wv\)/i.test(navigator.userAgent)) (function () {
+  var d = $('dialog'), here = 'https://velqoradevs.github.io/appyboard/'
+  $('#out').href = 'intent://velqoradevs.github.io/appyboard/#Intent;scheme=https;action=android.intent.action.VIEW;end'
+  if (!/Android/i.test(navigator.userAgent)) $('#out').hidden = true
+  $('#shut').onclick = function () { d.close() }
+  $('#copy').onclick = function () { var b = this; (navigator.clipboard ? navigator.clipboard.writeText(here) : Promise.reject()).then(function () { b.textContent = 'Copied' }, function () { prompt('Copy this link', here) }) }
+  document.addEventListener('click', function (e) { var a = e.target.closest && e.target.closest('a[href$=".apk"]'); if (a && d.showModal) { e.preventDefault(); d.showModal() } })
+})()
+
 measure(); paint(); tools()
 if (calm.matches) { text = SAY[1]; line.textContent = text } else shows(0)
 })()

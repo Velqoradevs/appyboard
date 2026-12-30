@@ -128,3 +128,7 @@ footer .wrap{display:grid;gap:12px}footer p{max-width:86ch}
 @media(max-width:560px){.bar{gap:18px;font-size:15px}.bar .opt{display:none}.tools button{font-size:14px;padding:0 4px}.key{border-radius:11px}.space{font-size:15px}}
 @media(max-height:760px){.say{gap:12px}h1{font-size:clamp(36px,6vw,68px)}}
 @media(prefers-reduced-motion:reduce){*,*:before{transition:none!important;animation:none!important}html{scroll-behavior:auto}}
+
+dialog{border:0;border-radius:30px;padding:28px;margin:auto;max-width:min(440px,calc(100vw - 32px));background:#fff;color:#10141c}
+dialog::backdrop{background:rgba(0,0,0,.6)}dialog h2{font-size:28px;letter-spacing:-.02em;line-height:1.1}dialog p{margin:12px 0 20px}
+dialog .last a,dialog .last button{height:56px;border-radius:17px;font-size:17px;font-weight:620;flex:1 1 auto;padding:0 18px;background:#e6ebf1;color:#10141c;box-shadow:none}dialog .last a.big{background:var(--accent);color:#fff;order:0;flex:1 1 auto}dialog [hidden]{display:none!important}#shut{margin-top:12px;height:44px;width:100%;font-weight:560}
