@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>AppyBoard: a glass keyboard for Android with no internet access</title>
+<meta name="description" content="AppyBoard is a free glass keyboard for Android with swipe typing, voice, emoji, your own fonts and sounds. It has no internet permission.">
+<link rel="canonical" href="https://velqoradevs.github.io/appyboard/">
+<link rel="icon" href="icon.png">
+<meta name="theme-color" content="#bbd9dd">
+<meta property="og:type" content="website"><meta property="og:site_name" content="AppyBoard"><meta property="og:title" content="AppyBoard: a glass keyboard for Android with no internet access"><meta property="og:description" content="AppyBoard is a free glass keyboard for Android with swipe typing, voice, emoji, your own fonts and sounds. It has no internet permission."><meta property="og:url" content="https://velqoradevs.github.io/appyboard/"><meta property="og:image" content="https://velqoradevs.github.io/appyboard/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "AppyBoard", "url": "https://velqoradevs.github.io/appyboard/", "image": "https://velqoradevs.github.io/appyboard/social.png", "description": "AppyBoard is a free glass keyboard for Android with swipe typing, voice, emoji, your own fonts and sounds. It has no internet permission.", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Android 6.0+", "softwareVersion": "1.0.0", "downloadUrl": "https://github.com/Velqoradevs/appyboard/releases/download/v1.0.0/AppyBoard-1.0.0-Android.apk", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "publisher": {"@type": "Organization", "name": "Velqora Technologies"}}</script>
+<link rel="preload" href="site/onest.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="site/photos/lake.webp" as="image" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="site/style.css?v=1">
+</head>
+<body>
+<div class="photo" aria-hidden="true"></div>
+<a class="skip" href="#main">Skip the keyboard</a>
+<header class="hero" id="top">
+<canvas aria-hidden="true"></canvas>
+<nav class="bar"><a class="brand" href="#top"><img src="icon.png" width="36" height="36" alt="">AppyBoard</a><a class="opt" href="#looks">Looks</a><a class="opt" href="#privacy">Privacy</a><a href="https://github.com/Velqoradevs/appyboard">GitHub</a></nav>
+<div class="say">
+<h1 data-invert>A glass keyboard for Android</h1>
+<p class="typed" aria-live="off"><span>Try the keys, or draw a word</span><i aria-hidden="true"></i></p>
+<div class="go"><a class="btn" href="https://github.com/Velqoradevs/appyboard/releases/download/v1.0.0/AppyBoard-1.0.0-Android.apk">Download 1.0.0</a><span class="small dim">Free, 1.1 MB, Android 6.0 or newer</span></div>
+</div>
+<div class="board" role="group" aria-label="A working copy of the keyboard">
+<div class="tools"><button type="button" id="sound" aria-pressed="false">Sound on</button><button type="button" id="scene">Photo</button><button type="button" id="light">Dark</button></div>
+<div class="row"><button class="key" type="button" data-k="q">q</button><button class="key" type="button" data-k="w">w</button><button class="key" type="button" data-k="e">e</button><button class="key" type="button" data-k="r">r</button><button class="key" type="button" data-k="t">t</button><button class="key" type="button" data-k="y">y</button><button class="key" type="button" data-k="u">u</button><button class="key" type="button" data-k="i">i</button><button class="key" type="button" data-k="o">o</button><button class="key" type="button" data-k="p">p</button></div>
+<div class="row"><span class="half"></span><button class="key" type="button" data-k="a">a</button><button class="key" type="button" data-k="s">s</button><button class="key" type="button" data-k="d">d</button><button class="key" type="button" data-k="f">f</button><button class="key" type="button" data-k="g">g</button><button class="key" type="button" data-k="h">h</button><button class="key" type="button" data-k="j">j</button><button class="key" type="button" data-k="k">k</button><button class="key" type="button" data-k="l">l</button><span class="half"></span></div>
+<div class="row"><span class="half"></span><button class="key" type="button" data-k="z">z</button><button class="key" type="button" data-k="x">x</button><button class="key" type="button" data-k="c">c</button><button class="key" type="button" data-k="v">v</button><button class="key" type="button" data-k="b">b</button><button class="key" type="button" data-k="n">n</button><button class="key" type="button" data-k="m">m</button><button class="key w15" type="button" data-k="&lt;" aria-label="Delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5h11a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5h-11L2.5 12zM11.5 9.5l5 5m0-5l-5 5"/></svg></button></div>
+<div class="row"><button class="key w15" type="button" data-k=",">,</button><button class="key space" type="button" data-k=" ">space</button><button class="key w15" type="button" data-k=".">.</button><a class="key enter" href="https://github.com/Velqoradevs/appyboard/releases/download/v1.0.0/AppyBoard-1.0.0-Android.apk">Get it</a></div>
+</div>
+</header>
+<main id="main">
+<section><div class="wrap draw">
+<video data-label="From the real app" src="media/swipe.mp4" poster="media/swipe.jpg" width="720" height="794" muted loop playsinline preload="none" aria-label="Words being drawn across the AppyBoard keys on a phone"></video>
+<div><h2 data-letters>Draw words, or tap them</h2>
+<p>Slide from letter to letter and AppyBoard reads the word from the shape. Tap instead, and it mends slips as you go. One press of delete brings back exactly what you typed.</p>
+<div class="facts">
+<div><h3>It learns your words</h3><p class="dim">Names and slang you use stop being corrected. Roman Hindi and Urdu words are left alone from the start.</p></div>
+<div><h3>It offers what comes next</h3><p class="dim">Next words and fitting emoji appear above the keys after each word.</p></div>
+<div><h3>It listens when you ask</h3><p class="dim">Voice typing uses your phone's own speech service, only while the microphone page is open.</p></div>
+</div></div>
+</div></section>
+<section class="looks" id="looks"><div class="wrap">
+<div class="head"><h2 data-letters>Put any photo behind the glass</h2><p>AppyBoard takes a photo from your phone and bends it through every key. Choose one here and the whole page changes with it.</p></div>
+<div class="sw" role="group" aria-label="Photos"></div>
+<p class="fine">No photo to hand? Eleven backdrops are built in, one of them made from two colours you pick. Key size, spacing, corners, clearness and font are yours to set too.</p>
+<div class="pick"><h3>And your cursor</h3><div class="chips" role="group" aria-label="Cursor effects"></div></div>
+</div></section>
+<section class="sound"><div class="wrap">
+<h2 data-letters>Press one to hear it</h2>
+<p>Six key sounds come with the app. You can also load your own files for letters, space, delete and return. Sound stays off until you switch it on.</p>
+<div class="pads"><button type="button">iPhone Style</button><button type="button">Android Soft</button><button type="button">Android Light</button><button type="button">Android Classic</button><button type="button">Android Modern</button><button type="button">Android Bright</button></div>
+</div></section>
+<section class="private" id="privacy"><canvas class="field" data-field="dots" aria-hidden="true"></canvas><div class="wrap">
+<h2 data-letters>It cannot go online</h2>
+<p class="lead">AppyBoard does not ask Android for internet access, so Android gives it none. There is no account, no advert and no tracking.</p>
+<dl>
+<div><dt>Password fields</dt><dd>No suggestions, no corrections, and nothing is remembered.</dd></div>
+<div><dt>Private browsing</dt><dd>Corrections still work. New words are not learned.</dd></div>
+<div><dt>Clipboard</dt><dd>The last six texts you copied, held in memory only.</dd></div>
+<div><dt>Microphone</dt><dd>Only if you allow it, for voice typing. The speech service on your phone does the listening and has its own privacy rules.</dd></div>
+</dl>
+</div></section>
+<section class="inside"><div class="wrap">
+<h2 data-letters>Settings you can see working</h2>
+<div class="strip"><figure><video class="tall" data-label="From the real app" src="media/opening.mp4" poster="media/opening.jpg" width="540" height="1200" muted loop playsinline preload="none" aria-label="The logo forming in oil when the app opens"></video><figcaption>It opens through a drop of oil</figcaption></figure><figure><video class="tall" data-label="From the real app" src="media/app.mp4" poster="media/app.jpg" width="540" height="1200" muted loop playsinline preload="none" aria-label="Moving through the app with its glass bar"></video><figcaption>Every change shows on the keyboard above</figcaption></figure><figure><img class="shot" data-label="From the real app" src="media/keys-dark.webp" width="540" height="1200" loading="lazy" alt="The dark keyboard with light split at the key edges"><figcaption>iOS 26 glass on black</figcaption></figure><figure><img class="shot" data-label="From the real app" src="media/emoji.webp" width="540" height="1200" loading="lazy" alt="The emoji page of the keyboard"><figcaption>Emoji with skin tones</figcaption></figure></div>
+</div></section>
+<section class="get" id="download"><canvas class="field" data-field="grid" aria-hidden="true"></canvas><div class="wrap">
+<h2 data-letters>Put it on your phone</h2>
+<ol>
+<li><h3>Open the file</h3><p class="dim">Android asks if your browser may install apps. Allow it for this one.</p></li>
+<li><h3>Switch AppyBoard on</h3><p class="dim">Android shows the same warning for every keyboard. It is about keyboards in general.</p></li>
+<li><h3>Choose it</h3><p class="dim">The Home tab walks you through both switches.</p></li>
+</ol>
+<div class="last"><a href="https://github.com/Velqoradevs/appyboard">GitHub</a><a class="big" href="https://github.com/Velqoradevs/appyboard/releases/download/v1.0.0/AppyBoard-1.0.0-Android.apk">Download for Android</a><a href="#top">Try it again</a></div>
+<p class="sum dim">SHA-256: f2d1430839421d87009fb8dd2ad31da69be478fed83ec01c53651af556c0d8ab</p>
+</div></section>
+</main>
+<footer><div class="wrap">
+<p>AppyBoard 1.0.0 by Velqora Technologies. Not connected with Apple or Google. “iPhone Style” is a tuned recording of a mechanical switch, not Apple's sound.</p>
+<p>Words: wordfreq by Robyn Speer, CC BY-SA 4.0. Key sounds: Android Open Source Project, Apache 2.0, and kbsim by Thomas Lai, MIT. Glass optics after liquid_glass_widgets by Sebastian Degenaar, MIT. Logo oil rendered with apple-music-effect by Travis Fischer, MIT. Font: Onest, SIL Open Font License.</p>
+<p>Photos, all CC0 from Unsplash through Wikimedia Commons: Sergei Akulich (Lake, Mirror), Chor Hung Tsang (Coast), Brownie (Forest), Johannes Groll (Aurora), Kaidi Guo (Ember), Polychrome Creative (Tulips).</p>
+</div></footer>
+<canvas id="trail" aria-hidden="true"></canvas><div id="blob" aria-hidden="true"><i></i><b></b></div>
+<script src="site/words.js?v=1"></script>
+<script src="site/app.js?v=1"></script>
+<script src="site/cursor.js?v=1"></script>
+</body>
+</html>
