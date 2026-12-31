@@ -92,14 +92,15 @@ function draw(t) {
   frame = 0; if (!glass || !seen || !now) return
   var dt = Math.min(.04, (t - last) / 1000 || .016), busy = false; last = t
   press.forEach(function (p, i) {
-    p.s += ((p.to - p.v) * 620 - p.s * 34) * dt; p.v += p.s * dt
+    p.s += ((p.to - p.v) * 620 - p.s * (root.dataset.move && root.dataset.move !== 'off' ? root.dataset.move === 'jelly' ? 9 : 15 : 34)) * dt; p.v += p.s * dt
     if (Math.abs(p.to - p.v) > .002 || Math.abs(p.s) > .02) busy = true; else { p.v = p.to; p.s = 0 }
     lift[i] = p.v
   })
   if (turn < 1) { turn = Math.min(1, turn + dt * 1.8); busy = true }
   if (!calm.matches) for (var i = 0; i < 2; i++) { var d = mouse[i] - drift[i]; if (Math.abs(d) > .0006) { drift[i] += d * Math.min(1, dt * 4); busy = true } }
   var moved = new Float32Array(rects)
-  for (i = 0; i < keys.length; i++) { var g = 1 + lift[i] * .1; moved[i * 4 + 1] -= lift[i] * 3; moved[i * 4 + 2] *= g; moved[i * 4 + 3] *= g }
+  for (i = 0; i < keys.length; i++) { var v = lift[i], m = root.dataset.move, wide = m === 'jelly' ? 1 + v * .16 : m === 'wave' ? 1 + v * .06 : m === 'squish' ? 1 + v * .09 : m === 'bounce' ? 1 - v * .16 : 1 + v * .1, tall = m === 'squish' || m === 'jelly' ? 1 - v * .23 : wide
+    moved[i * 4 + 1] += m === 'wave' ? -v * 7 : m === 'squish' ? v * rects[i * 4 + 3] * .2 : m === 'bounce' ? Math.min(0, v) * 14 : -v * 3; moved[i * 4 + 2] *= wide; moved[i * 4 + 3] *= tall }
   gl.viewport(0, 0, canvas.width, canvas.height)
   gl.uniform2f(U.size, W, H); gl.uniform1f(U.dpr, ratio); gl.uniform3fv(U.accent, accent); gl.uniform4fv(U.k, moved); gl.uniform1fv(U.up, lift)
   gl.uniform1f(U.dp, unit); gl.uniform1f(U.radius, Math.min(13 * unit, keys[1].offsetHeight / 2 - 2)); gl.uniform1f(U.night, dark ? 1 : 0)
@@ -169,7 +170,8 @@ function type(ch) {
 function mine() { if (!touched) { touched = true; clearTimeout(demo); text = '' } }
 
 var by = {}; keys.forEach(function (e, i) { e.dataset.i = i; if (e.dataset.k) by[e.dataset.k] = i })
-function down(i) { press[i].to = 1; keys[i].classList.add('on'); wake() }
+function down(i, still) { press[i].to = 1; keys[i].classList.add('on'); if (!still && window.pressed) window.pressed(keys[i]); if (!still && root.dataset.move === 'wave') wave(i); wake() }
+function wave(i) { keys.forEach(function (k, j) { var far = Math.hypot(rects[j * 4] - rects[i * 4], rects[j * 4 + 1] - rects[i * 4 + 1]) / (rects[by.g * 4 + 2] * 2); if (j !== i && far < 4.6) setTimeout(function () { press[j].to = Math.exp(-far * .34); wake(); setTimeout(function () { press[j].to = 0; wake() }, 110) }, far * 62) }) }
 function up(i) { press[i].to = 0; keys[i].classList.remove('on'); wake() }
 function tapped(i) { down(i); setTimeout(function () { up(i) }, 95) }
 
@@ -206,7 +208,8 @@ board.addEventListener('pointermove', function (e) {
   finger.p.push(p); if (Math.hypot(p[0] - finger.p[0][0], p[1] - finger.p[0][1]) > wide * .8 && /[a-z]/.test(keys[finger.i].dataset.k)) finger.far = true
   if (!finger.far) return
   var best = -1, d = wide * .75; keys.forEach(function (k, i) { if (/^[a-z]$/.test(k.dataset.k || '')) { var q = Math.hypot(p[0] - rects[i * 4], p[1] - rects[i * 4 + 1]); if (q < d) { d = q; best = i } } })
-  if (best >= 0 && best !== finger.on) { up(finger.on); finger.on = best; down(best) }
+  if (best >= 0 && best !== finger.on) { up(finger.on); finger.on = best; down(best, true) }
+  if (window.pressed && finger.p.length % 5 === 0) window.pressed(keys[finger.on], p[0], p[1], true)
 })
 function lifted(e) {
   if (!finger || e.pointerId !== finger.id) return
@@ -226,7 +229,7 @@ addEventListener('keydown', function (e) {
 })
 
 // ---- Until somebody types, the keyboard shows itself
-var demo = 0, SAY = ['Hello from the glass keyboard', 'Try the keys, or draw a word'], turnNo = 0
+var demo = 0, SAY = ['Now the keys flow like oil', 'Try the keys, or draw a word'], turnNo = 0
 function shows(n) {
   var s = SAY[turnNo % SAY.length]
   if (touched) return

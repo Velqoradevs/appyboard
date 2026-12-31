@@ -15,8 +15,10 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.Random
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -54,7 +56,7 @@ class Effects(private val dp: Float) {
 
     fun set(s: Style) {
         kind = s.effect
-        move = when (kind) { BUBBLES -> FLOAT; SPARKLES -> BURST; SPIRALS -> TWIRL; else -> s.effectMove }
+        move = when (kind) { BUBBLES -> FLOAT; SPARKLES -> BURST; SPIRALS -> TWIRL; CONFETTI -> TUMBLE; else -> s.effectMove }
         amount = .4f + s.effectAmount * 1.2f
         scale = .55f + s.effectSize * .9f
         val key = listOf(kind, s.accentColor, s.dark, s.effectPictures)
@@ -62,7 +64,8 @@ class Effects(private val dp: Float) {
         made = key
         clear()
         sprites = when (kind) {
-            OFF -> emptyList()
+            OFF, OIL -> emptyList()      // oil is a film, not pieces: see [Oil]
+            CONFETTI -> PAPER.map { picture(kind, it, s.dark) }
             OWN -> s.effectPictures
             else -> colours(s).map { picture(kind, it, s.dark) }
         }
@@ -75,7 +78,7 @@ class Effects(private val dp: Float) {
     /** A handful from a pressed key, or with [few] just a pinch along a swipe. */
     fun burst(px: Float, py: Float, few: Boolean = false) {
         if (!on) return
-        val usual = when (move) { FLOAT -> 6; BURST -> 9; else -> 6 }
+        val usual = when (move) { FLOAT -> 6; BURST -> 9; TUMBLE -> 10; else -> 6 }
         val n = if (few) 1 else max(2, (usual * amount).roundToInt())
         val turn = r(0f, TURN)
         for (k in 0 until n) {
@@ -99,6 +102,12 @@ class Effects(private val dp: Float) {
                     vx[i] = cos(a) * v; vy[i] = sin(a) * v - 45 * dp
                     size[i] = r(11f, 25f) * s; life[i] = r(.5f, .9f)
                     angle[i] = r(0f, 90f); spin[i] = r(-240f, 240f)
+                }
+                TUMBLE -> {
+                    x[i] = px + r(-8f, 8f) * dp; y[i] = py
+                    vx[i] = r(-105f, 105f) * dp; vy[i] = r(-250f, -110f) * dp
+                    size[i] = r(7f, 13f) * s; life[i] = r(.8f, 1.35f)
+                    angle[i] = r(0f, 360f); spin[i] = r(-320f, 320f)
                 }
                 else -> {
                     // The first is one big swirl on the key; the rest wind their way out of it.
@@ -144,6 +153,12 @@ class Effects(private val dp: Float) {
                     s *= min(1f, t * 7) * (1 - t * t) * (.78f + .22f * sin(age[i] * 26 + i * 2))
                     alpha = min(1f, (1 - t) * 2.4f)
                 }
+                TUMBLE -> {
+                    val drag = exp(-1.5f * dt)
+                    vx[i] = vx[i] * drag + sin(age[i] * 8 + i) * 90 * dp * dt; vy[i] = vy[i] * exp(-1.1f * dt) + 330 * dp * dt
+                    x[i] += vx[i] * dt; y[i] += vy[i] * dt
+                    alpha = min(1f, (1 - t) * 3.5f)
+                }
                 else -> {
                     if (vy[i] > 0) {
                         val out = 1 - (1 - t).pow(2.2f)
@@ -158,7 +173,8 @@ class Effects(private val dp: Float) {
             val b = sprites[look[i] % sprites.size]
             val f = s / max(b.width, b.height)
             matrix.setTranslate(-b.width / 2f, -b.height / 2f)
-            matrix.postScale(f, f)
+            // Paper turns over as it falls, and is thin when seen from its edge.
+            matrix.postScale(if (move == TUMBLE) f * (.12f + .88f * abs(cos(age[i] * 9 + i))) else f, f)
             matrix.postRotate(angle[i])
             matrix.postTranslate(x[i], y[i])
             paint.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt()
@@ -219,6 +235,12 @@ class Effects(private val dp: Float) {
                 p.color = of(if (dark) 255 else 215, -1)
                 c.drawPath(star(m * .56f), p)
             }
+            CONFETTI -> {
+                p.color = colour
+                c.drawRoundRect(m * .42f, 0f, m * 1.58f, n.toFloat(), m * .22f, m * .22f, p)
+                p.color = of(70, -1)
+                c.drawRoundRect(m * .42f, 0f, m * 1.58f, m * .9f, m * .22f, m * .22f, p)
+            }
             else -> {
                 // A swirl that thins towards its middle, laid down as a row of dots.
                 p.color = colour
@@ -237,8 +259,12 @@ class Effects(private val dp: Float) {
 
     companion object {
         const val OFF = 0; const val BUBBLES = 1; const val SPARKLES = 2; const val SPIRALS = 3; const val OWN = 4
-        const val FLOAT = 0; const val BURST = 1; const val TWIRL = 2
-        val NAMES = listOf("Off", "Bubbles", "Sparkles", "Spirals", "My Pictures")
+        const val OIL = 5; const val CONFETTI = 6
+        const val FLOAT = 0; const val BURST = 1; const val TWIRL = 2; private const val TUMBLE = 3
+        val NAMES = listOf("Off", "Bubbles", "Sparkles", "Spirals", "My Pictures", "Oil", "Confetti")
+        /** How they are offered; the numbers above are what is saved. */
+        val ORDER = listOf(OFF, OIL, BUBBLES, SPARKLES, SPIRALS, CONFETTI, OWN)
+        private val PAPER = intArrayOf(0xffff5a7a.toInt(), 0xffffc83d.toInt(), 0xff39c6a4.toInt(), 0xff4c8dff.toInt(), 0xffa66bff.toInt())
         val MOVES = listOf("Float", "Burst", "Spiral")
         const val KEY = "effect"
         /** How many pictures of their own a person can load. */
@@ -300,10 +326,11 @@ class KeyMotion {
     fun clear() = keys.fill(null)
 
     /** How far a key is pushed in: 1 fully, below 0 while it swings past its resting place. NaN if it stands still. */
-    fun of(k: Key, now: Long): Float {
+    fun of(k: Key, now: Long, jelly: Boolean = false): Float {
         for (i in 0 until SLOTS) if (keys[i] === k) {
             val out = if (upAt[i] == 0L) 0 else now - upAt[i]
-            if (out > OUT_MS) { keys[i] = null; return Float.NaN }
+            if (out > if (jelly) JELLY_MS else OUT_MS) { keys[i] = null; return Float.NaN }
+            if (out > 0 && jelly) return exp(-out / 210f) * cos(out / 36f)
             if (out > 0) return exp(-out / 105f) * cos(out / 44f)
             val t = min(1f, (now - downAt[i]) / IN_MS.toFloat()).coerceAtLeast(0f)
             return 1 - (1 - t) * (1 - t)
@@ -311,12 +338,29 @@ class KeyMotion {
         return Float.NaN
     }
 
+    /** How high [k] is lifted by the waves that run out from the last pressed keys, or NaN if none reaches it. */
+    fun wave(k: Key, now: Long, unit: Float): Float {
+        var high = 0f
+        for (i in 0 until SLOTS) {
+            val from = keys[i] ?: continue
+            val age = now - downAt[i]
+            if (age > WAVE_MS) { keys[i] = null; continue }
+            val far = hypot(k.centerX - from.centerX, k.centerY - from.centerY) / unit
+            if (far > 4.6f) continue
+            val t = (age - far * 62) / 250f
+            if (t > 0 && t < 1) high += sin(t * PI.toFloat()) * exp(-far * .34f)
+        }
+        return if (high == 0f) Float.NaN else min(1f, high)
+    }
+
     companion object {
-        const val OFF = 0; const val SQUISH = 1; const val BOUNCE = 2
+        const val OFF = 0; const val SQUISH = 1; const val BOUNCE = 2; const val JELLY = 3; const val WAVE = 4
         const val KEY = "press"
-        val NAMES = listOf("Off", "Squish", "Bounce")
+        val NAMES = listOf("Off", "Squish", "Bounce", "Jelly", "Wave")
         private const val SLOTS = 10
         private const val IN_MS = 60L
         private const val OUT_MS = 460L
+        private const val JELLY_MS = 900L
+        private const val WAVE_MS = 560L
     }
 }

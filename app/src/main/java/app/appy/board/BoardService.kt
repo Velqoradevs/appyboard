@@ -458,12 +458,15 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
             Tool.SETTINGS -> openSettings()
             Tool.LANGUAGE -> { onLanguage(1); view?.show(Page.LETTERS) }
             Tool.EFFECTS -> {
-                val most = if (Effects.hasOwn(this)) Effects.OWN else Effects.SPIRALS
-                change.putInt(Effects.KEY, (prefs.getInt(Effects.KEY, Effects.OFF) + 1) % (most + 1)).apply()
+                val all = Effects.ORDER.filter { it != Effects.OWN || Effects.hasOwn(this) }
+                change.putInt(Effects.KEY, all[(all.indexOf(prefs.getInt(Effects.KEY, Effects.OFF)) + 1) % all.size]).apply()
                 view?.perform()
             }
             Tool.VOICE -> startVoice()
-            Tool.ONE_HAND -> { change.putInt("hand", if (prefs.getInt("hand", 0) == 0) 2 else 0).apply(); view?.show(Page.LETTERS) }
+            // On its side one hand cannot reach across; there the same button goes through the arrangements for two.
+            Tool.ONE_HAND -> if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                change.putInt("split", (prefs.getInt("split", LayoutSpec.NUMBERS) + 2) % 3).apply(); view?.show(Page.LETTERS)
+            } else { change.putInt("hand", if (prefs.getInt("hand", 0) == 0) 2 else 0).apply(); view?.show(Page.LETTERS) }
             Tool.BACKDROP -> {
                 val at = Prefs.ORDER.indexOf(prefs.getInt("scene", 0))
                 var next = Prefs.ORDER[(at + 1) % Prefs.ORDER.size]

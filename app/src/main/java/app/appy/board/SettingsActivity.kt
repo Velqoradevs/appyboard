@@ -253,6 +253,8 @@ class SettingsActivity : Activity() {
         dock.requestLayout()
         bottom = b + if (typing) px(12) else px(62 + 28)
         scroll.setPadding(0, 0, 0, bottom)
+        // Lying down there is little room over the keyboard, so the field is brought into it.
+        if (typing && wide && place == Place.TRY) scroll.postDelayed({ scroll.fullScroll(View.FOCUS_DOWN) }, 250)
     }
 
     override fun onDestroy() {
@@ -297,7 +299,7 @@ class SettingsActivity : Activity() {
 
     private fun restyle() {
         val s = Style.read(this)
-        preview.setStyle(s.copy(glint = false, landscape = false, lift = min(s.lift, 12f)))
+        preview.setStyle(s.copy(glint = false, landscape = false, split = LayoutSpec.WIDE, lift = min(s.lift, 12f)))
         preview.tools = Tool.order(prefs.getString(Tool.KEY, null))
         preview.languages = Language.chosen(prefs.getString(Language.KEY, null))
         preview.language = Language.now(preview.languages, prefs.getString(Language.NOW, null))
@@ -336,7 +338,9 @@ class SettingsActivity : Activity() {
         val s = if (place.tab >= 0) 1 - .36f * p else 1f
         heading.pivotX = 0f; heading.pivotY = heading.height / 2f
         heading.scaleX = s; heading.scaleY = s
-        link.cards(column, y, max(0, column.height + scroll.paddingBottom - scroll.height - y), y + HEAD * dp * .9f, y + scroll.height - scroll.paddingBottom + 34 * dp)
+        // What is being written stays sharp, however little room there is.
+        if (wide && place == Place.TRY) link.cards(column, y, 0, -1e6f, 1e6f)
+        else link.cards(column, y, max(0, column.height + scroll.paddingBottom - scroll.height - y), y + HEAD * dp * .9f, y + scroll.height - scroll.paddingBottom + 34 * dp)
         root.invalidate()
     }
 
@@ -468,7 +472,7 @@ class SettingsActivity : Activity() {
         group("YOUR KEYBOARD").apply {
             addView(row(Icons.PICTURE, "Backdrop and Glass", Prefs.SCENES[prefs.getInt("scene", 0).coerceIn(0, 11)]) { dock.choose(1) })
             addView(row(Icons.LANGUAGES, "Languages", Language.chosen(prefs.getString(Language.KEY, null)).let { if (it.size == 1) it[0].name else "${it.size}" }) { go(Place.LANGUAGES) })
-            addView(row(Icons.EFFECTS, "Press Effects", Effects.NAMES[prefs.getInt(Effects.KEY, 0).coerceIn(0, 4)]) { dock.choose(2); jump("PRESS EFFECTS") })
+            addView(row(Icons.EFFECTS, "Press Effects", Effects.NAMES[prefs.getInt(Effects.KEY, 0).coerceIn(Effects.NAMES.indices)]) { dock.choose(2); jump("PRESS EFFECTS") })
             addView(row(Icons.KEYS, "Keys and Size", if (prefs.getBoolean("numbers", false)) "Number row" else "") { dock.choose(2) })
             addView(row(Icons.SPEAKER, "Sound and Touch", if (Prefs.sounds(prefs)) "On" else if (Prefs.vibrates(prefs)) "Vibration" else "Off") { dock.choose(2); jump("SOUND") })
             addView(row(Icons.PENCIL, "Typing", if (prefs.getBoolean("autocorrect", true)) "Auto-correct" else "") { dock.choose(3) })
@@ -548,6 +552,11 @@ class SettingsActivity : Activity() {
             slider(this, "Raise From the Bottom", "lift", 0)
             slider(this, "Space Between Keys", "gap", 40)
             choice(this, "One-Handed", "hand", 0, listOf("Off", "Left", "Right"))
+        }
+        group("LANDSCAPE").apply {
+            choice(this, "When You Turn the Phone", "split", LayoutSpec.NUMBERS, listOf("Wide", "Split", "Split + 123"))
+            addView(label("Split brings the letters to your thumbs. 123 puts a number pad between them.", 13f, ui.dim).apply { setPadding(px(16), 0, px(16), px(4)) })
+            slider(this, "Height in Landscape", "heightWide", 40)
         }
         group("LETTERS").apply {
             slider(this, "Letter Size", "label", 50)
@@ -636,14 +645,14 @@ class SettingsActivity : Activity() {
         val demo = { scroll.smoothScrollTo(0, 0); preview.postDelayed({ preview.perform() }, 380); Unit }
         choice(into, "Key Movement", KeyMotion.KEY, KeyMotion.SQUISH, KeyMotion.NAMES) { demo() }
         into.addView(name("When You Press"))
-        val now = prefs.getInt(Effects.KEY, Effects.OFF).coerceIn(0, Effects.OWN)
+        val now = prefs.getInt(Effects.KEY, Effects.OFF).coerceIn(Effects.NAMES.indices)
         val has = Effects.hasOwn(this)
-        into.addView(strip(Effects.NAMES.mapIndexedNotNull { i, s ->
+        into.addView(strip(Effects.ORDER.mapNotNull { i ->
             if (i == Effects.OWN && !has) null
-            else chip(s, i == now).also { v -> v.isSelected = i == now; v.setOnClickListener { prefs.edit().putInt(Effects.KEY, i).apply(); show(null, false); demo() } }
+            else chip(Effects.NAMES[i], i == now).also { v -> v.isSelected = i == now; v.setOnClickListener { prefs.edit().putInt(Effects.KEY, i).apply(); show(null, false); demo() } }
         }))
         if (now != Effects.OFF) {
-            slider(into, "How Many", "effectAmount", 50)
+            slider(into, if (now == Effects.OIL) "How Strong" else "How Many", "effectAmount", 50)
             slider(into, "How Big", "effectSize", 50)
         }
         into.addView(row(Icons.PICTURE, "Add a Picture", "PNG, WebP or JPG") {
@@ -713,7 +722,7 @@ class SettingsActivity : Activity() {
             setHintTextColor(ui.dim)
             textSize = 19f
             gravity = Gravity.TOP
-            minLines = 4
+            minLines = if (wide) 1 else 4
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setPadding(px(16), px(14), px(16), px(14))
             background = null
@@ -1144,10 +1153,11 @@ class SettingsActivity : Activity() {
             Mix("Bubble", 70, 100, 100, 55, true), Mix("Frosted", 22, 30, 40, 40, true), Mix("Solid", 0, 0, 25, 35, true),
             Mix("Floating Letters", 60, 50, 40, 40, false))
         val LOOKS = ("scene theme accent hue1 hue2 blur dim ripples glint clear bend radius gap borders height lift label font fontFile " +
-            "hand numbers hints capsLabels popup prism lens glass icons press effect effectMove effectAmount effectSize").split(' ')
+            "hand numbers hints capsLabels popup prism lens glass icons split heightWide press effect effectMove effectAmount effectSize").split(' ')
         val TIPS = listOf("Fancy letters in any app" to "Tap Aa over the keys and pick a style. Plain brings the usual letters back. Friends see it without AppyBoard. Screen readers can stumble over such letters, so keep important messages plain.",
             "Change what you already wrote" to "Select the text, then pick a letter style.",
             "Send your own font" to "Write the message, tap the four squares, then Fonts and As picture. It uses the font chosen under Keys, in apps that take pictures from a keyboard.",
+            "Typing in landscape" to "Turn the phone: the letters split for your thumbs, with numbers in the middle. One hand in the toolbar changes the arrangement.",
             "Another language" to "Tap the globe, or slide quickly along the space key.",
 "Move the cursor" to "Hold space and slide.", "Delete whole words" to "Slide left from delete.",
             "Numbers and accents" to "Hold a letter.", "Skin tones" to "Hold an emoji of a hand or a person.",

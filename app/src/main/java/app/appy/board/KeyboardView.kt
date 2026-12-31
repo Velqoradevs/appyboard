@@ -186,6 +186,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
     private var pinched = 0
     private val motion = KeyMotion()
     private val effects = Effects(dp)
+    private val oil = Oil(dp)
     private var openedAt = 0L
     private var selecting = false
 
@@ -236,6 +237,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
     fun setStyle(s: Style) {
         if (s == style && layout != null) return
         effects.set(s)
+        oil.set(s)
         if (layout != null && s.still() == style.still()) { style = s; invalidate(); return }
         painter.reset(s, pictureSpec)
         style = s
@@ -289,7 +291,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
     private fun spec(p: Page) = LayoutSpec(p, kind, enterLabel, width, height, inset, dp, barHeight, style.lift, style.gap,
         style.hand, style.numberRow, style.landscape, if (p == Page.CLIPS) clips else emptyList(),
         if (p == Page.TOOLS) tools else Tool.USUAL,
-        if (p == Page.LETTERS || p == Page.SYMBOLS || p == Page.MORE_SYMBOLS) language else Language.ENGLISH, languages.size > 1, style.galaxy)
+        if (p == Page.LETTERS || p == Page.SYMBOLS || p == Page.MORE_SYMBOLS) language else Language.ENGLISH, languages.size > 1, style.galaxy, style.split)
 
     /** The parts of a spec that change the picture; the words on the keys are drawn on top of it. */
     private fun LayoutSpec.forPicture() = copy(enterLabel = null, tools = Tool.USUAL, clips = List(min(6, clips.size)) { "" },
@@ -351,11 +353,24 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
             c.restore()
             again = true
         }
+        val wet = oil.wet(beat)
+        if (wet) {
+            c.save()
+            // Oil lies on the glass. Without glass behind the letters it lies on the board.
+            if (style.borders) c.clipPath(shapes) else c.clipRect(0f, barHeight, width.toFloat(), height.toFloat())
+            oil.draw(c, beat)
+            c.restore()
+            again = true
+        }
         val list = l.keys
         for (i in list.indices) {
             val k = list[i]
-            val pushed = if (style.press == KeyMotion.OFF) Float.NaN else motion.of(k, beat)
-            if (pushed.isNaN()) drawKey(c, k) else { drawMoving(c, k, pushed, picture); again = true }
+            val pushed = when (style.press) {
+                KeyMotion.OFF -> Float.NaN
+                KeyMotion.WAVE -> motion.wave(k, beat, max(l.letterWidth, 30 * dp))
+                else -> motion.of(k, beat, style.press == KeyMotion.JELLY)
+            }
+            if (pushed.isNaN()) drawKey(c, k) else { drawMoving(c, k, pushed, picture, if (wet) beat else 0); again = true }
         }
         when (page) {
             Page.EMOJI -> again = drawEmoji(c) or again
@@ -455,9 +470,11 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
     private val marks = HashMap<String, String>()
 
     /** A key on its way in or out: the backdrop where it stood, then the key itself, smaller, flatter or swung wide. */
-    private fun drawMoving(c: Canvas, k: Key, pushed: Float, picture: Bitmap?) {
+    private fun drawMoving(c: Canvas, k: Key, pushed: Float, picture: Bitmap?, wetAt: Long) {
         val sx: Float; val sy: Float; val dy: Float
-        if (style.press == KeyMotion.SQUISH) { sx = 1 + .09f * pushed; sy = 1 - .24f * pushed; dy = k.h * .1f * pushed }
+        if (style.press == KeyMotion.JELLY) { sx = 1 + .17f * pushed; sy = 1 - .23f * pushed; dy = k.h * .05f * pushed }
+        else if (style.press == KeyMotion.WAVE) { sx = 1 + .05f * pushed; sy = sx; dy = -k.h * .13f * pushed }
+        else if (style.press == KeyMotion.SQUISH) { sx = 1 + .09f * pushed; sy = 1 - .24f * pushed; dy = k.h * .1f * pushed }
         else { sx = 1 - .17f * pushed; sy = sx; dy = if (pushed < 0) k.h * .16f * pushed else 0f }
         val cx = k.centerX; val cy = k.centerY
         val bare = painter.bare
@@ -486,6 +503,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
             c.save()
             c.clipPath(bubblePath)
             c.drawBitmap(picture!!, 0f, 0f, null)
+            if (wetAt != 0L) oil.draw(c, wetAt)
             c.restore()
             fill.color = ((if (style.dark) 52 else 96) * max(0f, pushed)).toInt() shl 24 or 0xffffff
             roundKey(c, k)
@@ -512,13 +530,14 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
     private fun press(k: Key) {
         if (style.press != KeyMotion.OFF) motion.press(k, moment())
         effects.burst(k.centerX, k.centerY)
+        oil.drop(k.centerX, k.centerY, moment())
     }
 
     internal fun isOn(t: Tool) = when (t) {
         Tool.SOUND -> soundOn
         Tool.VIBRATION -> vibrationOn
         Tool.NUMBERS -> style.numberRow
-        Tool.ONE_HAND -> style.hand > 0
+        Tool.ONE_HAND -> style.hand > 0 || style.split != LayoutSpec.WIDE
         Tool.FONTS -> writing != LetterStyle.PLAIN
         Tool.EFFECTS -> style.effect != Effects.OFF
         else -> false
@@ -552,16 +571,19 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
             KeyCode.FONT -> {
                 val s = LetterStyle.entries[k.index]
                 if (s == writing && s != LetterStyle.PLAIN) { fill.color = style.accentColor; roundKey(c, k); colour = -1 }
-                if (s == LetterStyle.PICTURE) icons.draw(c, line, Icon.TOOL, x, y - 7 * dp, colour, tool = Icons.PICTURE)
-                else text(c, s.sample, x, y - 7 * dp, 18 * dp, colour, face, k.w - 8 * dp)
-                text(c, k.label, x, k.y + k.h - 10 * dp, 10.5f * dp, colour, medium, k.w - 5 * dp)
+                val beside = beside(k)
+                val px = if (beside) k.x + k.w * .27f else x; val py = if (beside) y else y - 7 * dp
+                if (s == LetterStyle.PICTURE) icons.draw(c, line, Icon.TOOL, px, py, colour, tool = Icons.PICTURE)
+                else text(c, s.sample, px, py, 18 * dp, colour, face, if (beside) k.w * .42f else k.w - 8 * dp)
+                caption(c, k, colour, .73f, k.w * .44f)
             }
             KeyCode.HAND_OFF -> icons.draw(c, line, Icon.WHOLE, x, y, colour)
             KeyCode.HAND_SWAP -> icons.draw(c, line, if (style.hand == 2) Icon.LEFT else Icon.RIGHT, x, y, colour)
             KeyCode.TOOL -> {
                 if (isOn(Tool.entries[k.index])) { fill.color = style.accentColor; roundKey(c, k); colour = -1 }
-                icons.draw(c, line, Icon.TOOL, x, y - 7 * dp, colour, tool = Tool.entries[k.index].art)
-                text(c, k.label, x, k.y + k.h - 10 * dp, 10.5f * dp, colour, medium, k.w - 5 * dp)
+                val beside = beside(k)
+                icons.draw(c, line, Icon.TOOL, if (beside) k.x + k.w * .24f else x, if (beside) y else y - 7 * dp, colour, tool = Tool.entries[k.index].art)
+                caption(c, k, colour, .63f, k.w * .56f)
             }
             KeyCode.MIC -> {
                 if (voice.listening) { fill.color = 0x30ffffff; roundKey(c, k) }
@@ -596,6 +618,12 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
         languages.size > 1 || style.galaxy -> language.name
         else -> k.label
     }
+
+    /** On a phone lying down these keys are low and wide, so the name stands beside the picture and not below it. */
+    private fun beside(k: Key) = style.landscape && k.w > 80 * dp
+    private fun caption(c: Canvas, k: Key, colour: Int, at: Float, room: Float) =
+        if (beside(k)) text(c, k.label, k.x + k.w * at, k.centerY, 12.5f * dp, colour, medium, room)
+        else text(c, k.label, k.centerX, k.y + k.h - 10 * dp, 10.5f * dp, colour, medium, k.w - 5 * dp)
 
     private fun drawClip(c: Canvas, k: Key, colour: Int) {
         val s = k.label.take(200).replace('\n', ' ').trim()
@@ -1033,7 +1061,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
                 motion.release(moment())
                 pinched = 0
             }
-            if (swiping && trailSize / PINCH > pinched) { pinched = trailSize / PINCH; effects.burst(x, y, few = true) }
+            if (swiping && trailSize / PINCH > pinched) { pinched = trailSize / PINCH; effects.burst(x, y, few = true); oil.drop(x, y, moment(), few = true) }
             if (swiping) return
         }
         if (k.code == KeyCode.CHAR && hypot(x - downX, y - downY) > 14 * dp) {

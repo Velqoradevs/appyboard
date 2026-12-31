@@ -60,6 +60,25 @@ class LanguageTest {
         }
     }
 
+    /** On its side, in two halves: every key there once, none on top of another, in every language. */
+    @Test fun landscapeHalves() {
+        for (l in Language.ALL) for (split in 0..2) for (numbers in listOf(false, true)) for (galaxy in listOf(false, true)) for (width in listOf(1400, 1920, 2400))
+            for (kind in FieldKind.entries) for (page in listOf(Page.LETTERS, Page.SYMBOLS, Page.MORE_SYMBOLS)) {
+                val s = LayoutSpec(page, kind, null, width, 560, 0, 2.6f, 38 * 2.6f, 0f, 5.5f, 0, numbers, true, language = l, many = true, galaxy = galaxy, split = split)
+                val k = KeyboardLayout(s)
+                val upright = KeyboardLayout(s.copy(split = LayoutSpec.WIDE)).keys.map { it.label to it.code }
+                val halves = split > 0 && width >= 560 * 2.6f
+                assertEquals("$s", upright.size + (if (halves) 1 else 0) + (if (halves && split == 2) 12 else 0), k.keys.size)
+                assertTrue("$s", k.keys.map { it.label to it.code }.containsAll(upright))
+                for (a in k.keys) {
+                    assertTrue("$s ${a.label}", a.w > 0 && a.x >= 0 && a.x + a.w <= width + .5f)
+                    assertSame("$s ${a.label}", a, k.keyAt(a.centerX, a.centerY))
+                }
+                for (i in k.keys.indices) for (j in i + 1 until k.keys.size) { val a = k.keys[i]; val b = k.keys[j]
+                    assertFalse("$s ${a.label} / ${b.label}", minOf(a.touchRight, b.touchRight) - maxOf(a.touchLeft, b.touchLeft) > .5f && minOf(a.touchBottom, b.touchBottom) - maxOf(a.touchTop, b.touchTop) > .5f) }
+            }
+    }
+
     @Test fun shiftAndLongPress() {
         val hindi = Language.of("hi")!!
         assertEquals("ख", hindi.shifted("क")); assertEquals("आ", hindi.shifted("ा"))
@@ -107,8 +126,13 @@ class LanguageTest {
     }
 
     /** Draws common words over every language's keys and reads them back. */
-    @Test fun swipingWorksInEveryLanguage() {
-        for (l in Language.ALL.filter { it.words }) {
+    @Test fun swipingWorksInEveryLanguage() = swiping(Language.ALL.filter { it.words }) { spec(it) }
+
+    @Test fun swipingWorksAcrossTheHalves() = swiping(listOf("en", "hi", "ru", "de").map { Language.of(it)!! }) {
+        LayoutSpec(Page.LETTERS, FieldKind.TEXT, null, 2400, 669, 126, 2.625f, 38 * 2.625f, 0f, 5.5f, 0, false, true, language = it, split = LayoutSpec.NUMBERS) }
+
+    private fun swiping(languages: List<Language>, spec: (Language) -> LayoutSpec) {
+        for (l in languages) {
             val e = engine(l.code)
             val layout = KeyboardLayout(spec(l))
             val x = FloatArray(l.keys); val y = FloatArray(l.keys)

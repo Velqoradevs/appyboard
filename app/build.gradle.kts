@@ -8,7 +8,7 @@ android {
         applicationId = "app.appy.board"
         minSdk = 23
         targetSdk = 36
-        versionCode = 3
+        versionCode = 5
         versionName = "1.1.0"
     }
     buildFeatures { buildConfig = true }

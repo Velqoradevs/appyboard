@@ -50,7 +50,11 @@ data class LayoutSpec(
     val many: Boolean = false,
     /** The arrangement known from Galaxy phones: comma and full stop beside space, a plain return key. */
     val galaxy: Boolean = false,
-)
+    /** How the letters stand when the phone is on its side: [WIDE], [SPLIT] or [NUMBERS]. */
+    val split: Int = WIDE,
+) {
+    companion object { const val WIDE = 0; const val SPLIT = 1; const val NUMBERS = 2 }
+}
 
 /** Works out the keys of a page. Plain Kotlin, so it can run on any thread and in tests. */
 class KeyboardLayout(val spec: LayoutSpec) {
@@ -75,7 +79,8 @@ class KeyboardLayout(val spec: LayoutSpec) {
             Page.EMOJI -> bottomBar(left, bottom - 5 * dp - rowHeight, unit, Key(KeyCode.SPACE, "space"))
             Page.TOOLS, Page.CLIPS, Page.EDIT, Page.VOICE, Page.FONTS -> panel(left, top, bottom, unit)
             Page.PAD -> pad(left, top, (width - 5 * dp) / 4f, (bottom - top - 5 * dp) / 4f)
-            else -> typing(left, top, unit, originX, width)
+            else -> if (spec.landscape && spec.split != LayoutSpec.WIDE && spec.width >= NARROWEST * dp) halves(left, top)
+                else typing(left, top, unit, originX, width)
         }
         if (oneHanded) {
             val x = if (spec.hand == 2) 0f else width
@@ -153,6 +158,31 @@ class KeyboardLayout(val spec: LayoutSpec) {
         put(Key(KeyCode.ENTER, spec.enterLabel.orEmpty(), KeyStyle.ACCENT), x, top + 3 * h, w, h)
     }
 
+    /** For two thumbs: the same keys in two halves at the edges, and between them nothing or a number pad. */
+    private fun halves(left: Float, top: Float) {
+        val all = spec.width - 5 * dp
+        val numbers = spec.split == LayoutSpec.NUMBERS
+        // The left half reaches half a key past the middle, as g and v do.
+        val u = min(62 * dp, all / if (numbers) 14f else 12f)
+        val apart = all - 10 * u
+        typing(left, top, u, 0f, 10 * u + 5 * dp)
+        val middle = left + 5 * u + 1
+        for (k in keys.toList()) {
+            if (k.code == KeyCode.SPACE) {
+                // One space key for each thumb.
+                val from = k.touchLeft; val to = k.touchRight; val y = k.touchTop; val h = k.touchBottom - y
+                keys -= k
+                put(Key(KeyCode.SPACE, k.label), from, y, left + 5.5f * u - from, h)
+                put(Key(KeyCode.SPACE, k.label), left + 5 * u + apart, y, to - left - 5 * u, h)
+            } else if (k.centerX > middle) { k.x += apart; k.touchLeft += apart; k.touchRight += apart }
+        }
+        if (!numbers) return
+        val w = min(u, (apart - 1.1f * u) / 3)
+        val x = left + 5.5f * u + (apart - .5f * u - 3 * w) / 2
+        val y = top + if (spec.numberRow) rowHeight * NUMBER_ROW else 0f
+        arrayOf("123", "456", "789", ".0,").forEachIndexed { i, s -> row(s, x, y + i * rowHeight, w, rowHeight) }
+    }
+
     private fun typing(left: Float, top: Float, u: Float, originX: Float, width: Float) {
         val h = rowHeight
         var y = top
@@ -226,6 +256,8 @@ class KeyboardLayout(val spec: LayoutSpec) {
 
     companion object {
         const val NUMBER_ROW = .86f
+        /** Below this width, in dp, two halves would leave the keys too small. */
+        private const val NARROWEST = 560
         private val DIGITS = Array(10) { "${(it + 1) % 10}" }
 
         /** Extra characters behind a long press on a sign or digit; letters have theirs in [Language]. */

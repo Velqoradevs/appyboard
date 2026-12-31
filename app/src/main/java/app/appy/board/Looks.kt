@@ -53,6 +53,8 @@ data class Style(
     val glass: Int = Prefs.GLASS_DEWDROP,
     /** Icons and arrangement as on Galaxy phones. */
     val galaxy: Boolean = false,
+    /** See [LayoutSpec.split]. */
+    val split: Int = LayoutSpec.WIDE,
     /** What a key does under a finger, see [KeyMotion], and what flies off it, see [Effects]. */
     val press: Int = KeyMotion.SQUISH, val effect: Int = Effects.OFF, val effectMove: Int = Effects.FLOAT,
     val effectAmount: Float = .5f, val effectSize: Float = .5f, val effectPictures: List<Bitmap> = emptyList(),
@@ -89,11 +91,13 @@ data class Style(
                 clear = part("clear", 50), bend = part("bend", 50),
                 radius = 2 + part("radius", 40) * 22, gap = 2 + part("gap", 40) * 8.75f,
                 borders = p.getBoolean("borders", true),
-                scale = .8f + part("height", 40) * .5f, lift = part("lift", 0) * 40,
+                scale = .8f + part(if (landscape) "heightWide" else "height", 40) * .5f, lift = part("lift", 0) * 40,
                 label = .8f + part("label", 50) * .4f, font = p.getInt("font", 0).coerceIn(0, 7),
                 fontFile = p.getString(Fonts.KEY, null),
                 hand = if (landscape) 0 else p.getInt("hand", 0).coerceIn(0, 2),
-                numberRow = p.getBoolean("numbers", false), hints = p.getBoolean("hints", true),
+                split = if (landscape) p.getInt("split", LayoutSpec.NUMBERS) else LayoutSpec.WIDE,
+                // The pad between the halves already has the numbers.
+                numberRow = p.getBoolean("numbers", false) && !(landscape && p.getInt("split", LayoutSpec.NUMBERS) == LayoutSpec.NUMBERS), hints = p.getBoolean("hints", true),
                 capsLabels = p.getBoolean("capsLabels", false), popup = p.getBoolean("popup", true),
                 holdMs = p.getInt("hold", 35).coerceIn(0, 100) * 4 + 200, landscape = landscape,
                 // The rainbow and the rising lens belong to the iOS 26 glass; Dewdrop's has its own quiet bubble.
