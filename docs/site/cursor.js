@@ -46,7 +46,7 @@ const MODES = { ribbon: 'Ribbon', pixels: 'Pixels', bubbles: 'Bubbles', letters:
 let mode = store.get('appyboard-cursor'); if (!MODES[mode] || !fine) mode = 'ribbon'
 const cv = $('#trail'), blob = $('#blob'), dot = $('i', blob), lab = $('b', blob), WORD = [...'appyboard'], ABC = 'qwertyuiopasdfghjklzxcvbnm'
 let pts = [], parts = [], run = false, last = 0, bx = 0, by = 0, first = true, chain = [], ball = { x: 0, y: 0, vx: 0, vy: 0 }, acc = 0
-const chips = $('.pick .chips')
+const chips = $('.chips')
 if (fine) for (const [k, v] of Object.entries(MODES)) {
   const b = document.createElement('button'); b.type = 'button'; b.textContent = v; b.setAttribute('aria-pressed', k === mode)
   b.onclick = () => { mode = k; pts = []; parts = []; chain = []; store.set('appyboard-cursor', k); $$('button', chips).forEach(o => o.setAttribute('aria-pressed', o === b)) }
