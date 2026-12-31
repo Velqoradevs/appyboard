@@ -10,11 +10,12 @@ import kotlin.math.max
  * and the word whose path lies closest wins; common words get a head start. Distances are in key widths, so the size of the
  * keyboard does not matter. Plain Kotlin.
  */
-class Swipe(words: Collection<String>, private val rank: (String) -> Int) {
+class Swipe(words: Collection<String>, private val keys: Int = 26, private val slot: (Char) -> Int = { if (it in 'a'..'z') it - 'a' else -1 },
+            private val rank: (String) -> Int) {
     private class Word(val text: String, val letters: IntArray)
 
     /** Words by first and last letter, so that one line is compared with hundreds of words and not with all of them. */
-    private val buckets = Array(26 * 26) { ArrayList<Word>(0) }
+    private val buckets = Array(keys * keys) { ArrayList<Word>(0) }
 
     init { words.forEach(::add) }
 
@@ -23,22 +24,24 @@ class Swipe(words: Collection<String>, private val rank: (String) -> Int) {
         var n = 0
         for (c in w) {
             if (c == '\'') continue
-            if (c !in 'a'..'z') return null
-            if (n == 0 || out[n - 1] != c - 'a') out[n++] = c - 'a'
+            val k = slot(c)
+            if (k < 0) return null
+            if (n == 0 || out[n - 1] != k) out[n++] = k
         }
         return if (n >= 2) out.copyOf(n) else null
     }
 
-    private fun add(w: String) { letters(w)?.let { buckets[it[0] * 26 + it[it.size - 1]].add(Word(w, it)) } }
+    private fun add(w: String) { letters(w)?.let { buckets[it[0] * keys + it[it.size - 1]].add(Word(w, it)) } }
 
     /**
-     * [line] holds x, y, x, y… and [n] numbers count. [keyX] and [keyY] are the middles of the keys a to z, and [unit] is
+     * [line] holds x, y, x, y… and [n] numbers count. [keyX] and [keyY] are the middles of the letter keys, and [unit] is
      * the width of a key. [extra] are learned words. The best word comes first.
      */
     fun read(line: FloatArray, n: Int, keyX: FloatArray, keyY: FloatArray, unit: Float, extra: Collection<String> = emptyList()): List<String> {
         if (n < 4) return emptyList()
-        val kx = FloatArray(26) { keyX[it] / unit }
-        val ky = FloatArray(26) { keyY[it] / unit }
+        if (keyX.size < keys || keyY.size < keys) return emptyList()   // the language changed in between
+        val kx = FloatArray(keys) { keyX[it] / unit }
+        val ky = FloatArray(keys) { keyY[it] / unit }
         val raw = FloatArray(n) { line[it] / unit }
         val mine = FloatArray(POINTS * 2)
         val length = resample(raw, n, mine)
@@ -79,13 +82,13 @@ class Swipe(words: Collection<String>, private val rank: (String) -> Int) {
 
         val first = near(mine[0], mine[1], kx, ky)
         val last = near(mine[POINTS * 2 - 2], mine[POINTS * 2 - 1], kx, ky)
-        for (a in first) for (b in last) buckets[a * 26 + b].forEach(::weigh)
+        for (a in first) for (b in last) buckets[a * keys + b].forEach(::weigh)
         for (w in extra) letters(w)?.let { if (it[0] in first && it[it.size - 1] in last) weigh(Word(w, it)) }
         return best.filterNotNull()
     }
 
     private fun near(x: Float, y: Float, kx: FloatArray, ky: FloatArray): List<Int> =
-        (0 until 26).filter { hypot(kx[it] - x, ky[it] - y) < REACH }
+        (0 until keys).filter { hypot(kx[it] - x, ky[it] - y) < REACH }
 
     /** Spreads [POINTS] points evenly along a line of [n] numbers. Returns how long the line is. */
     private fun resample(a: FloatArray, n: Int, out: FloatArray): Float {

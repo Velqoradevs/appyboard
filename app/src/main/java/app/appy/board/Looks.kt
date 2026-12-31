@@ -51,7 +51,15 @@ data class Style(
     val lens: Boolean = true,
     /** Which optics the keys have, see [Prefs.GLASSES]. */
     val glass: Int = Prefs.GLASS_DEWDROP,
+    /** Icons and arrangement as on Galaxy phones. */
+    val galaxy: Boolean = false,
+    /** What a key does under a finger, see [KeyMotion], and what flies off it, see [Effects]. */
+    val press: Int = KeyMotion.SQUISH, val effect: Int = Effects.OFF, val effectMove: Int = Effects.FLOAT,
+    val effectAmount: Float = .5f, val effectSize: Float = .5f, val effectPictures: List<Bitmap> = emptyList(),
 ) {
+    /** The part of a style that the glass depends on. */
+    fun still() = copy(press = 0, effect = 0, effectMove = 0, effectAmount = 0f, effectSize = 0f, effectPictures = emptyList())
+
     val accentColor: Int get() = when {
         accent != 0 -> accent
         scene == Prefs.SCENE_CUSTOM -> Glass.hsv(hue1.toFloat(), .72f, .78f)
@@ -92,6 +100,12 @@ data class Style(
                 glass = p.getInt("glass", GLASS_DEFAULT),
                 prism = if (p.getInt("glass", GLASS_DEFAULT) == Prefs.GLASS_IOS) part("prism", 60) else 0f,
                 lens = p.getInt("glass", GLASS_DEFAULT) == Prefs.GLASS_IOS && p.getBoolean("lens", true),
+                galaxy = p.getInt("icons", 0) == 1,
+                press = if (motionOn()) p.getInt(KeyMotion.KEY, KeyMotion.SQUISH) else KeyMotion.OFF,
+                effect = if (motionOn()) p.getInt(Effects.KEY, Effects.OFF) else Effects.OFF,
+                effectMove = p.getInt("effectMove", Effects.FLOAT),
+                effectAmount = part("effectAmount", 50), effectSize = part("effectSize", 50),
+                effectPictures = if (p.getInt(Effects.KEY, Effects.OFF) == Effects.OWN) Effects.own(c, p.getLong("effectAt", 0)) else emptyList(),
             )
         }
 

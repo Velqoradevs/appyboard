@@ -57,7 +57,7 @@ class KeyNodes(private val view: KeyboardView) : AccessibilityNodeProvider() {
                 val w = view.barWidth() / maxOf(1, n)
                 val s = view.suggestions
                 for (i in 0 until n) {
-                    val word = if (s.items.isEmpty()) view.tools[i].label else name(s.items[i])
+                    val word = if (s.items.isEmpty()) view.bar[i].label else name(s.items[i])
                     val label = when {
                         s.items.isEmpty() || isEmoji(s.items[i]) -> word
                         s.word.isEmpty() -> "$word, next word"
@@ -73,9 +73,10 @@ class KeyNodes(private val view: KeyboardView) : AccessibilityNodeProvider() {
         view.keys.forEachIndexed { i, k ->
             out[KEY + i] = Item(describe(k), rect(k.touchLeft, k.touchTop, k.touchRight, k.touchBottom), k,
                 selected = (k.code == KeyCode.SHIFT && view.shift > 0) || (k.code == KeyCode.SELECT && view.isSelecting()) ||
-                    (k.code == KeyCode.TOOL && view.isOn(Tool.entries[k.index])),
+                    (k.code == KeyCode.TOOL && view.isOn(Tool.entries[k.index])) || (k.code == KeyCode.FONT && view.writing.ordinal == k.index),
                 hold = when {
                     k.code == KeyCode.EMOJI -> "switch keyboard"
+                    k.code == KeyCode.LANGUAGE -> "choose languages"
                     k.code == KeyCode.DELETE -> "delete word"
                     k.code == KeyCode.CHAR && view.alternatesOf(k) != null -> "more characters"
                     else -> null
@@ -94,6 +95,8 @@ class KeyNodes(private val view: KeyboardView) : AccessibilityNodeProvider() {
         KeyCode.TO_SYMBOLS -> "Symbols"
         KeyCode.TO_LETTERS -> "Letters"
         KeyCode.EMOJI -> "Emoji"
+        KeyCode.LANGUAGE -> "Next language, now ${view.language.english}"
+        KeyCode.FONT -> k.label + " letters"
         KeyCode.SWAP_SYMBOLS -> if (view.page == Page.SYMBOLS) "More symbols" else "Symbols and numbers"
         KeyCode.HAND_SWAP -> "Move keyboard to the other side"
         KeyCode.HAND_OFF -> "Full width keyboard"
@@ -106,7 +109,8 @@ class KeyNodes(private val view: KeyboardView) : AccessibilityNodeProvider() {
 
     private fun name(s: String): String = when {
         s.length == 1 && s[0].isUpperCase() -> "Capital $s"
-        s.length == 1 -> SYMBOLS[s[0]] ?: s
+        s.length == 1 -> SYMBOLS[s[0]] ?: if (s[0].isLetterOrDigit() || Character.getType(s[0]) == Character.UNASSIGNED.toInt()) s
+            else Character.getName(s[0].code)?.lowercase(java.util.Locale.ROOT) ?: s
         isEmoji(s) -> Character.getName(s.codePointAt(0))?.lowercase(java.util.Locale.ROOT) ?: view.emoji?.names?.get(s) ?: s
         else -> s
     }

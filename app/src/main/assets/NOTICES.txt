@@ -1,6 +1,7 @@
 AppyBoard uses the work of these people. Thank you.
 
-Word list: wordfreq by Robyn Speer, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), filtered.
+Word lists of all languages: wordfreq by Robyn Speer, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), shortened,
+filtered and with some spellings put right (tools/make_words.py). The lists made from it are under the same licence.
 Emoji names and order: Emojibase by Miles Johnson, MIT, and Unicode data.
 
 Key glass: optics and measurements converted from liquid_glass_widgets (https://github.com/sdegenaar/liquid_glass_widgets).

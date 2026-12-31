@@ -64,12 +64,9 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
         }
         clipboardManager = getSystemService(ClipboardManager::class.java)
         clipboardManager.addPrimaryClipChangedListener(clipListener)
+        readLanguages()
         Background.words.execute {
             try {
-                val t = SystemClock.uptimeMillis()
-                engine.load(assets.open("words.txt").bufferedReader())
-                if (prefs.getBoolean("swipe", true)) engine.prepareSwipe()
-                latency?.wordsReady = SystemClock.uptimeMillis() - t
                 val paint = Paint()
                 val data = EmojiData.load(assets.open("emoji.txt").bufferedReader()) { paint.hasGlyph(it) }
                 engine.setEmoji(data.byWord)
@@ -78,6 +75,77 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
                 Log.e(TAG, "Could not load the word list or emoji", e)
             }
         }
+    }
+
+    // ---- Languages ----
+
+    private var languages: List<Language> = listOf(Language.ENGLISH)
+    private var language = Language.ENGLISH
+    private var wordsFor: Language? = null
+
+    private fun readLanguages() {
+        languages = Language.chosen(prefs.getString(Language.KEY, null))
+        language = Language.now(languages, prefs.getString(Language.NOW, null))
+        editor.stop = language.stop
+        editor.rtl = language.rtl
+        if (wordsFor === language) return
+        wordsFor = language
+        val mine = language
+        Background.words.execute {
+            if (mine !== wordsFor) return@execute       // switched again meanwhile
+            try {
+                val t = SystemClock.uptimeMillis()
+                val file = if (mine.code == "en") "words.txt" else "words/${mine.code}.txt"
+                engine.load(if (mine.words) assets.open(file).bufferedReader() else null, mine)
+                if (prefs.getBoolean("swipe", true)) engine.prepareSwipe()
+                latency?.wordsReady = SystemClock.uptimeMillis() - t
+                Background.main.post { refresh() }
+            } catch (e: java.io.IOException) {
+                Log.e(TAG, "Could not load the words of $mine", e)
+            }
+        }
+    }
+
+    override fun onLanguage(by: Int) {
+        if (languages.size < 2) { onLanguages(); return }
+        prefs.edit().putString(Language.NOW, Language.next(languages, language, by).code).apply()
+    }
+
+    override fun onLanguages() = openSettings("LANGUAGES")
+
+    private fun openSettings(place: String? = null) {
+        requestHideSelf(0)
+        startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("place", place))
+    }
+
+    // ---- Letters for a message ----
+
+    private var writing = LetterStyle.PLAIN
+
+    override fun onStyle(style: LetterStyle) {
+        if (!policy.suggest || policy.kind != FieldKind.TEXT) {
+            Toast.makeText(this, "Passwords, addresses and links keep plain letters", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (style == LetterStyle.PICTURE) { sendPicture(); return }
+        // With text selected only that text changes; otherwise everything typed from now on.
+        if (!editor.restyle(style)) writing = style
+        applyField(currentInputEditorInfo)
+        refresh()
+    }
+
+    private fun sendPicture() {
+        val say = { s: String -> Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
+        val ic = currentInputConnection ?: return
+        val text = editor.allText(Picture.LONGEST).trim()
+        if (!Picture.wanted(currentInputEditorInfo)) { say("This app takes no pictures from a keyboard. The other letter styles work here"); return }
+        if (text.isEmpty()) { say("Write your message first, then tap As picture"); return }
+        if (text.length > Picture.LONGEST) { say("That is too long for a picture"); return }
+        val style = Style.read(this)
+        val sent = try {
+            Picture.send(ic, Picture.save(this, Picture.draw(text, Fonts.face(this, style.fontFile, style.font), style)))
+        } catch (e: java.io.IOException) { false }
+        if (sent) editor.clearAll(Picture.LONGEST) else say("The app did not take the picture")
     }
 
     override fun onDestroy() {
@@ -116,7 +184,6 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
         editor.begin()
         swiped = null
         val v = view ?: return
-        v.swipeWriting = editor.suggest && prefs.getBoolean("swipe", true)
         val page = when {
             restarting && v.page == Page.EMOJI -> Page.EMOJI
             // Android may announce a field twice. Nobody left it, or listening would have ended.
@@ -183,9 +250,11 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
             view?.invalidate()
             return
         }
+        if (key == Language.KEY || key == Language.NOW) readLanguages()
         if (key == "clips" && !p.getBoolean("clips", true)) { clipboard.clear(); view?.clips = emptyList() }
         restyle()
         applyField(currentInputEditorInfo)
+        if (key == Language.NOW) { capitals(); refresh() }     // Hindi has no capitals for shift to be on for
     }
 
     private fun restyle() {
@@ -194,6 +263,8 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
         dark = style.dark
         feedback.read()
         v.setStyle(style)
+        v.languages = languages
+        v.language = language
         v.soundOn = feedback.volume > 0
         v.vibrationOn = feedback.vibration > 0
         v.tools = Tool.order(prefs.getString(Tool.KEY, null))
@@ -205,10 +276,13 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
         policy = if (info == null) FieldPolicy() else FieldPolicy.of(info.inputType, info.imeOptions)
         autocap = prefs.getBoolean("autocap", true)
         editor.policy = policy
-        editor.suggest = policy.suggest && prefs.getBoolean("suggest", true)
+        val letters = if (policy.suggest && policy.kind == FieldKind.TEXT) writing else LetterStyle.PLAIN
+        editor.writing = letters
+        view?.writing = letters
+        editor.suggest = policy.suggest && letters == LetterStyle.PLAIN && prefs.getBoolean("suggest", true)
         editor.autocorrect = policy.correct && editor.suggest && prefs.getBoolean("autocorrect", true)
         editor.doubleSpacePeriod = prefs.getBoolean("period", true)
-        view?.swipeWriting = editor.suggest && prefs.getBoolean("swipe", true)
+        view?.swipeWriting = policy.suggest && prefs.getBoolean("suggest", true) && language.words && prefs.getBoolean("swipe", true)
     }
 
     /** Learned words and recent emoji; both only ever filled in where [FieldPolicy] allows it. */
@@ -257,7 +331,7 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
         if (v.shift == KeyboardView.SHIFT_LOCK) return
         val info = currentInputEditorInfo ?: return
         if (info.inputType == 0) return
-        val on = autocap && (currentInputConnection ?: return).getCursorCapsMode(info.inputType) != 0
+        val on = autocap && language.cased && (currentInputConnection ?: return).getCursorCapsMode(info.inputType) != 0
         v.shift = if (on) KeyboardView.SHIFT_ON else KeyboardView.SHIFT_OFF
     }
 
@@ -273,7 +347,7 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
 
     override fun onText(text: String) {
         // A letter tapped straight after a swiped word starts the next one.
-        val next = text.first().isLetter() && swiped?.word == editor.currentWord()
+        val next = WordEngine.wordChar(text.first()) && swiped?.word == editor.currentWord()
         swiped = null
         timed { editor.type(if (next) " $text" else text) }
         refresh()
@@ -303,13 +377,16 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
         val v = view ?: return
         val shift = v.shift
         fun shaped(w: String) = when (shift) {
-            KeyboardView.SHIFT_LOCK -> w.uppercase(java.util.Locale.ROOT)
-            KeyboardView.SHIFT_ON -> w.replaceFirstChar { it.uppercaseChar() }
+            KeyboardView.SHIFT_LOCK -> language.upper(w)
+            KeyboardView.SHIFT_ON -> language.capital(w)
             else -> w
         }
         timed {
             val words = engine.swipe(line, n, keyX, keyY, unit).map(::shaped).distinct()
-            if (words.isNotEmpty()) swiped = Suggestions(editor.swiped(words[0]), words)
+            if (words.isNotEmpty()) {
+                val s = Suggestions(editor.swiped(words[0]), words)
+                swiped = s.takeIf { editor.writing == LetterStyle.PLAIN }
+            }
         }
         if (shift == KeyboardView.SHIFT_ON) v.shift = KeyboardView.SHIFT_OFF
         refresh()
@@ -319,7 +396,7 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
 
     private fun speak() {
         view?.show(Page.VOICE)
-        voice.start(prefs.getString("voiceLanguage", null))
+        voice.start(prefs.getString("voiceLanguage", null) ?: language.speech.takeIf { languages.size > 1 || language !== Language.ENGLISH })
     }
 
     private fun silence() { voice.stop(); editor.endDictation(); view?.voice = VoiceState() }
@@ -378,9 +455,12 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
     override fun onTool(tool: Tool) {
         val change = prefs.edit()
         when (tool) {
-            Tool.SETTINGS -> {
-                requestHideSelf(0)
-                startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Tool.SETTINGS -> openSettings()
+            Tool.LANGUAGE -> { onLanguage(1); view?.show(Page.LETTERS) }
+            Tool.EFFECTS -> {
+                val most = if (Effects.hasOwn(this)) Effects.OWN else Effects.SPIRALS
+                change.putInt(Effects.KEY, (prefs.getInt(Effects.KEY, Effects.OFF) + 1) % (most + 1)).apply()
+                view?.perform()
             }
             Tool.VOICE -> startVoice()
             Tool.ONE_HAND -> { change.putInt("hand", if (prefs.getInt("hand", 0) == 0) 2 else 0).apply(); view?.show(Page.LETTERS) }
@@ -396,7 +476,7 @@ class BoardService : InputMethodService(), KeyboardView.Listener, SharedPreferen
             Tool.VIBRATION -> change.putBoolean("haptic", !Prefs.vibrates(prefs)).apply()
             Tool.SWITCH -> onPicker()
             Tool.HIDE -> requestHideSelf(0)
-            Tool.CLIPBOARD, Tool.EDIT_TEXT -> {}
+            Tool.CLIPBOARD, Tool.EDIT_TEXT, Tool.FONTS, Tool.EMOJI -> {}
         }
     }
 

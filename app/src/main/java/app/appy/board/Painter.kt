@@ -35,6 +35,8 @@ class Painter(private val keep: Int, private val onReady: () -> Unit) {
     @Volatile var tookMs = 0L; private set
     private var style = Style()
     private var stale: Pair<Page, Bitmap>? = null
+    /** The backdrop without keys, half size: what shows around a key that is pressed small. */
+    @Volatile var bare: Bitmap? = null; private set
     private var backdrop: Backdrop? = null   // only used on the paint thread
 
     /** Forgets everything after a change of looks, but keeps [page] to show until the new one is ready. */
@@ -46,7 +48,10 @@ class Painter(private val keep: Int, private val onReady: () -> Unit) {
         style = newStyle
     }
 
-    fun drop() { generation++; done.clear(); waiting.clear(); stale = null }
+    fun drop() { generation++; done.clear(); waiting.clear(); stale = null; bare = null }
+
+    /** Keeps [page] to show until the one that takes its place is ready. */
+    fun hold(page: LayoutSpec?) { page?.let { spec -> done[spec]?.let { stale = spec.page to it } } }
 
     fun get(spec: LayoutSpec): Bitmap? {
         done[spec]?.let { return it }
@@ -80,7 +85,8 @@ class Painter(private val keep: Int, private val onReady: () -> Unit) {
         val w = max(2, spec.width / 2)
         val h = max(2, spec.height / 2)
         val b = backdrop?.takeIf { it.w == w && it.h == h && it.style == s }
-            ?: Backdrop(w, h, s, Glass.backdrop(w, h, s)).also { backdrop = it }
+            ?: Backdrop(w, h, s, Glass.backdrop(w, h, s)).also { backdrop = it; bare = null }
+        if (bare == null && keep > 2) bare = Bitmap.createBitmap(b.pixels, w, h, Bitmap.Config.ARGB_8888)
         return Glass.layer(spec.width, spec.height, b.pixels, w, h, KeyboardLayout(spec).keys, s.radius * spec.dp, spec.dp, s)
     }
 }

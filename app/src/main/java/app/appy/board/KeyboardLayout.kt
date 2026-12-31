@@ -3,23 +3,26 @@ package app.appy.board
 import kotlin.math.max
 import kotlin.math.min
 
-enum class Page { LETTERS, SYMBOLS, MORE_SYMBOLS, PAD, EMOJI, TOOLS, CLIPS, EDIT, VOICE }
+enum class Page { LETTERS, SYMBOLS, MORE_SYMBOLS, PAD, EMOJI, TOOLS, CLIPS, EDIT, VOICE, FONTS }
 
 enum class KeyCode { CHAR, SHIFT, DELETE, ENTER, SPACE, TO_SYMBOLS, TO_LETTERS, EMOJI, SWAP_SYMBOLS,
-    HAND_SWAP, HAND_OFF, CLIP, CLIP_CLEAR, SELECT, TOOL, EDIT, MIC }
+    HAND_SWAP, HAND_OFF, CLIP, CLIP_CLEAR, SELECT, TOOL, EDIT, MIC, LANGUAGE, FONT }
 
 enum class KeyStyle { GLASS, FUNCTION, ACCENT }
 
-enum class Tool(val label: String) {
-    SETTINGS("Settings"), CLIPBOARD("Clipboard"), EDIT_TEXT("Edit text"), VOICE("Voice"),
-    ONE_HAND("One hand"), BACKDROP("Backdrop"), LIGHT_DARK("Light / dark"), NUMBERS("Numbers"),
-    SOUND("Sound"), VIBRATION("Vibration"), SWITCH("Switch"), HIDE("Hide");
+/** [art] is the picture's place in [Icons]. */
+enum class Tool(val label: String, val art: Int) {
+    SETTINGS("Settings", 0), CLIPBOARD("Clipboard", 1), EDIT_TEXT("Edit text", 2), VOICE("Voice", 3),
+    ONE_HAND("One hand", 4), BACKDROP("Backdrop", 5), LIGHT_DARK("Light / dark", 6), NUMBERS("Numbers", 7),
+    SOUND("Sound", 8), VIBRATION("Vibration", 9), SWITCH("Switch", 10), HIDE("Hide", 11),
+    FONTS("Fonts", Icons.FANCY), EFFECTS("Effects", Icons.EFFECTS), LANGUAGE("Language", Icons.LANGUAGES), EMOJI("Emoji", Icons.FACE);
 
     companion object {
         const val KEY = "tools"
         /** How many stand above the keys; the rest are behind the four squares. */
         const val ON_BAR = 7
-        val USUAL = listOf(SETTINGS, CLIPBOARD, VOICE, EDIT_TEXT, ONE_HAND, BACKDROP, LIGHT_DARK, NUMBERS, SOUND, VIBRATION, SWITCH, HIDE)
+        val USUAL = listOf(SETTINGS, FONTS, CLIPBOARD, VOICE, EFFECTS, EDIT_TEXT, BACKDROP, LANGUAGE, LIGHT_DARK, NUMBERS, SOUND,
+            VIBRATION, ONE_HAND, EMOJI, SWITCH, HIDE)
 
         /** Reads a saved order. Unknown names are skipped and missing tools join at the end, so none can get lost. */
         fun order(saved: String?): List<Tool> {
@@ -30,7 +33,7 @@ enum class Tool(val label: String) {
 }
 
 /** One key: where it is drawn (x, y, w, h) and the larger area that answers to a finger (the t values). */
-class Key(val code: KeyCode, val label: String, val style: KeyStyle = KeyStyle.GLASS, val index: Int = 0) {
+class Key(val code: KeyCode, val label: String, val style: KeyStyle = KeyStyle.GLASS, val index: Int = 0, val digit: String = "") {
     var x = 0f; var y = 0f; var w = 0f; var h = 0f
     var touchLeft = 0f; var touchTop = 0f; var touchRight = 0f; var touchBottom = 0f
     val centerX get() = x + w / 2
@@ -42,12 +45,19 @@ data class LayoutSpec(
     val page: Page, val kind: FieldKind, val enterLabel: String?, val width: Int, val height: Int, val inset: Int,
     val dp: Float, val barHeight: Float, val lift: Float, val gap: Float, val hand: Int, val numberRow: Boolean,
     val landscape: Boolean, val clips: List<String> = emptyList(), val tools: List<Tool> = Tool.USUAL,
+    val language: Language = Language.ENGLISH,
+    /** Whether there is a key to change the language. */
+    val many: Boolean = false,
+    /** The arrangement known from Galaxy phones: comma and full stop beside space, a plain return key. */
+    val galaxy: Boolean = false,
 )
 
 /** Works out the keys of a page. Plain Kotlin, so it can run on any thread and in tests. */
 class KeyboardLayout(val spec: LayoutSpec) {
     val keys = ArrayList<Key>(48)
     val rowHeight: Float
+    /** How far one letter is from the next. */
+    var letterWidth = 0f; private set
     private val dp = spec.dp
     private val gapX = spec.gap * dp
     private val gapY = (if (spec.landscape) 1.5f else 4.5f) * dp + gapX
@@ -63,7 +73,7 @@ class KeyboardLayout(val spec: LayoutSpec) {
         val unit = (width - 5 * dp) / 10f
         when (spec.page) {
             Page.EMOJI -> bottomBar(left, bottom - 5 * dp - rowHeight, unit, Key(KeyCode.SPACE, "space"))
-            Page.TOOLS, Page.CLIPS, Page.EDIT, Page.VOICE -> panel(left, top, bottom, unit)
+            Page.TOOLS, Page.CLIPS, Page.EDIT, Page.VOICE, Page.FONTS -> panel(left, top, bottom, unit)
             Page.PAD -> pad(left, top, (width - 5 * dp) / 4f, (bottom - top - 5 * dp) / 4f)
             else -> typing(left, top, unit, originX, width)
         }
@@ -117,7 +127,10 @@ class KeyboardLayout(val spec: LayoutSpec) {
                 put(Key(KeyCode.MIC, "", KeyStyle.ACCENT), (spec.width - w) / 2, top + h * .55f, w, h * 1.5f)
             }
             Page.TOOLS -> spec.tools.forEachIndexed { i, t ->
-                put(Key(KeyCode.TOOL, t.label, index = t.ordinal), left + i % 4 * cell, top + i / 4 * h, cell, h)
+                put(Key(KeyCode.TOOL, t.label, index = t.ordinal), left + i % 6 * cell / 1.5f, top + i / 6 * h, cell / 1.5f, h)
+            }
+            Page.FONTS -> LetterStyle.entries.forEachIndexed { i, s ->
+                put(Key(KeyCode.FONT, s.label, index = i), left + i % 6 * cell / 1.5f, top + i / 6 * h, cell / 1.5f, h)
             }
             else -> EditAction.entries.forEachIndexed { i, a ->
                 put(Key(KeyCode.EDIT, a.label, index = i), left + i % 4 * cell, top + i / 4 * h, cell, h)
@@ -145,13 +158,27 @@ class KeyboardLayout(val spec: LayoutSpec) {
         var y = top
         if (spec.numberRow) { row("1234567890", left, y, u, h * NUMBER_ROW); y += h * NUMBER_ROW }
         if (spec.page == Page.LETTERS) {
-            row("qwertyuiop", left, y, u, h)
-            row("asdfghjkl", left + u / 2, y + h, u, h)
-            keys[keys.size - 9].touchLeft = originX
-            keys[keys.size - 1].touchRight = originX + width
-            y += 2 * h
-            put(Key(KeyCode.SHIFT, "", KeyStyle.FUNCTION), left, y, u * 1.42f, h)
-            row("zxcvbnm", left + 1.5f * u, y, u, h)
+            val (a, b, last) = spec.language.rows
+            // Languages with more letters than English get narrower keys, never fewer.
+            val w = min(u, 10 * u / max(a.length, b.length))
+            letterWidth = w
+            for ((i, r) in listOf(a, b).withIndex()) {
+                val from = keys.size
+                r.forEachIndexed { k, c -> put(Key(KeyCode.CHAR, c.toString(), digit = if (i == 0 && k < 10) DIGITS[k] else ""),
+                    left + (10 * u - r.length * w) / 2 + k * w, y, w, h) }
+                keys[from].touchLeft = originX
+                keys[keys.size - 1].touchRight = originX + width
+                y += h
+            }
+            val shift = spec.language.hasShift
+            val side = ((10 * u - last.length * w) / 2).coerceIn(1.2f * u, 1.5f * u)
+            val room = 10 * u - side - if (shift) side else 0f
+            val lw = min(w, room / last.length)
+            if (shift) put(Key(KeyCode.SHIFT, "", KeyStyle.FUNCTION), left, y, side - .08f * u, h)
+            val from = keys.size
+            row(last, left + (if (shift) side else 0f) + (room - last.length * lw) / 2, y, lw, h)
+            if (!shift) keys[from].touchLeft = originX
+            put(Key(KeyCode.DELETE, "", KeyStyle.FUNCTION), left + 10 * u - side + .08f * u, y, side - .08f * u, h)
         } else {
             val first = spec.page == Page.SYMBOLS
             val top1 = if (!first) (if (spec.numberRow) "°©®™§¶¿¡«»" else "[]{}#%^*+=")
@@ -159,34 +186,51 @@ class KeyboardLayout(val spec: LayoutSpec) {
             row(top1, left, y, u, h)
             row(if (first) "-/:;()₹&@\"" else "_\\|~<>\$€£•", left, y + h, u, h)
             y += 2 * h
-            put(Key(KeyCode.SWAP_SYMBOLS, if (first) "#+=" else "123", KeyStyle.FUNCTION), left, y, u * 1.42f, h)
-            row(".,?!'", left + 1.5f * u, y, 7 * u / 5, h)
+            put(Key(KeyCode.SWAP_SYMBOLS, if (spec.galaxy) (if (first) "1/2" else "2/2") else if (first) "#+=" else "123", KeyStyle.FUNCTION),
+                left, y, u * 1.42f, h)
+            row("${spec.language.stop}${spec.language.comma}${spec.language.question}!'", left + 1.5f * u, y, 7 * u / 5, h)
+            put(Key(KeyCode.DELETE, "", KeyStyle.FUNCTION), left + 8.58f * u, y, u * 1.42f, h)
         }
-        put(Key(KeyCode.DELETE, "", KeyStyle.FUNCTION), left + 8.58f * u, y, u * 1.42f, h)
         y += h
         val letters = spec.page == Page.LETTERS
-        put(Key(if (letters) KeyCode.TO_SYMBOLS else KeyCode.TO_LETTERS, if (letters) "123" else "ABC",
+        put(Key(if (letters) KeyCode.TO_SYMBOLS else KeyCode.TO_LETTERS, if (!letters) "ABC" else if (spec.galaxy) "!#1" else "123",
             KeyStyle.FUNCTION), left, y, u * 1.35f, h)
-        put(Key(KeyCode.EMOJI, "", KeyStyle.FUNCTION), left + 1.35f * u, y, u * 1.15f, h)
-        var from = left + 2.5f * u
-        val enterX = left + 7.8f * u
+        var from = left + 1.35f * u
+        val enterX = left + (if (spec.galaxy) 8.5f else 7.8f) * u
         var to = enterX
-        if (letters && spec.kind != FieldKind.TEXT) {
-            put(Key(KeyCode.CHAR, if (spec.kind == FieldKind.EMAIL) "@" else "/"), from, y, u, h)
-            put(Key(KeyCode.CHAR, "."), to - u, y, u, h)
+        if (spec.galaxy) {
+            if (spec.many) { put(Key(KeyCode.LANGUAGE, "", KeyStyle.FUNCTION), from, y, u, h); from += u }
+            // Comma and full stop stand beside the space key; emoji live in the bar above.
+            put(Key(KeyCode.CHAR, when (spec.kind) { FieldKind.EMAIL -> "@"; FieldKind.URI -> "/"; else -> spec.language.comma.toString() }), from, y, u, h)
+            put(Key(KeyCode.CHAR, if (spec.kind == FieldKind.TEXT) spec.language.stop.toString() else "."), to - u, y, u, h)
             from += u; to -= u
+        } else {
+            put(Key(KeyCode.EMOJI, "", KeyStyle.FUNCTION), from, y, u * 1.15f, h)
+            from += 1.15f * u
+            if (spec.many) { put(Key(KeyCode.LANGUAGE, "", KeyStyle.FUNCTION), from, y, u, h); from += u }
+            if (letters && spec.kind != FieldKind.TEXT) {
+                put(Key(KeyCode.CHAR, if (spec.kind == FieldKind.EMAIL) "@" else "/"), from, y, u, h)
+                put(Key(KeyCode.CHAR, "."), to - u, y, u, h)
+                from += u; to -= u
+            }
         }
         put(Key(KeyCode.SPACE, "space"), from, y, to - from, h)
-        put(Key(KeyCode.ENTER, spec.enterLabel.orEmpty(), KeyStyle.ACCENT), enterX, y, u * 2.2f, h)
+        put(Key(KeyCode.ENTER, spec.enterLabel.orEmpty(), if (spec.galaxy) KeyStyle.FUNCTION else KeyStyle.ACCENT), enterX, y, left + 10 * u - enterX, h)
+    }
+
+    /** What a long press on [k] offers. */
+    fun behind(k: Key): String {
+        val own = if (spec.page == Page.LETTERS) spec.language.behind(k.label) else ALTERNATES[k.label].orEmpty() + spec.language.behind(k.label)
+        return (if (spec.numberRow) "" else k.digit) + own.ifEmpty { ALTERNATES[k.label].orEmpty() }
     }
 
     companion object {
         const val NUMBER_ROW = .86f
+        private val DIGITS = Array(10) { "${(it + 1) % 10}" }
 
-        /** Extra characters behind a long press. */
-        val ALTERNATES: Map<String, String> = listOf("q1", "w2", "e3éèêëē", "r4", "t5", "y6ýÿ", "u7úùûüū", "i8íìîïī",
-            "o9óòôöõø", "p0", "aàáâäãåā", "sßś", "dđ", "gğ", "lł", "zžźż", "cçćč", "nñń", "-–—•", "/\\", "\$₹€£¥",
-            "₹\$€£¥", "&§", "\"“”„", ".…", "?¿", "!¡", "'‘’`", "%‰", "=≠≈", "0°").associate { it.take(1) to it.drop(1) }
+        /** Extra characters behind a long press on a sign or digit; letters have theirs in [Language]. */
+        val ALTERNATES: Map<String, String> = listOf("-–—•", "/\\", "\$₹€£¥",
+            "₹\$€£¥", "&§", "\"“”„", ".…।", "।.॥", "۔.…", "،,;", ",;", "؟?", "?¿", "!¡", "'‘’`", "%‰", "=≠≈", "0°").associate { it.take(1) to it.drop(1) }
 
         fun radius(k: Key, r: Float) = min(k.h / 2, r)
     }

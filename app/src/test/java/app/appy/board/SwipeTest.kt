@@ -8,14 +8,16 @@ import java.util.Random
 class SwipeTest {
     private val engine = WordEngineTest.loaded()
     private val keys = KeyboardLayout(LayoutSpec(Page.LETTERS, FieldKind.TEXT, null, 1080, 827, 126, 2.625f, 120.75f, 0f, 5.5f, 0, false, false)).keys
-    private val x = FloatArray(26) { i -> keys.first { it.label == ('a' + i).toString() }.centerX }
-    private val y = FloatArray(26) { i -> keys.first { it.label == ('a' + i).toString() }.centerY }
-    private val unit = x['w' - 'a'] - x['q' - 'a']
+    private val x = FloatArray(26) { i -> keys.first { it.code == KeyCode.CHAR && Language.ENGLISH.slot(it.label[0]) == i }.centerX }
+    private val y = FloatArray(26) { i -> keys.first { it.code == KeyCode.CHAR && Language.ENGLISH.slot(it.label[0]) == i }.centerY }
+    private val unit = at('w', x) - at('q', x)
+
+    private fun at(c: Char, of: FloatArray) = of[Language.ENGLISH.slot(c)]
 
     /** A finger's way through a word: it misses the middles of keys, cuts corners and trembles. */
     private fun draw(word: String, sloppy: Float, r: Random): FloatArray {
         val at = word.filter { it != '\'' }.map { c ->
-            floatArrayOf(x[c - 'a'] + (r.nextGaussian() * sloppy * unit).toFloat(), y[c - 'a'] + (r.nextGaussian() * sloppy * unit).toFloat()) }
+            floatArrayOf(at(c, x) + (r.nextGaussian() * sloppy * unit).toFloat(), at(c, y) + (r.nextGaussian() * sloppy * unit).toFloat()) }
         val p = ArrayList<FloatArray>()
         for (i in 0 until at.size - 1) for (k in 0 until 12) {
             val t = k / 12f

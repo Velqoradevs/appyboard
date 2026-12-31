@@ -18,9 +18,23 @@ class Suggestions(val word: String = "", val items: List<String> = emptyList(), 
  * sit in a concurrent map. A slow background lookup can therefore never hold up a key press.
  */
 class WordEngine {
-    private class Dictionary(val rank: Map<String, Int>, val sorted: Array<String>) {
+    private class Dictionary(val language: Language, val rank: Map<String, Int>, val sorted: Array<String>) {
+        val english = language.code == "en"
         /** Built the first time somebody writes by swiping. */
-        val swipe by lazy { Swipe(rank.keys + SHORTCUTS.values.filter { '\'' in it }.map { it.lowercase(Locale.ROOT) }) { rank[it] ?: 400 } }
+        val swipe by lazy {
+            val short = if (english) SHORTCUTS.values.filter { '\'' in it }.map { it.lowercase(Locale.ROOT) } else emptyList()
+            Swipe(rank.keys + short, language.keys, language::slot) { rank[it] ?: 400 }
+        }
+        /**
+         * "facon" to "façon": words with accents by how they look without. Where both are written, as "ou" and "où", nothing
+         * is changed; but a bare form that is far rarer than the right one is a slip that the list picked up.
+         */
+        val bare: Map<String, String> = HashMap<String, String>().also { m ->
+            if (!english && language.cased) for (w in rank.keys) {
+                val p = language.plain(w)
+                if (p != w && (rank[p] ?: Int.MAX_VALUE) > 8 * rank[w]!! + 200) { val old = m[p]; if (old == null || rank[w]!! < rank[old]!!) m[p] = w }
+            }
+        }
     }
 
     @Volatile private var dictionary: Dictionary? = null
@@ -33,34 +47,41 @@ class WordEngine {
     val pairs = ConcurrentHashMap<String, Int>()
 
     val ready get() = dictionary != null
+    /** The language the words are in now. */
+    val language get() = dictionary?.language
 
-    fun load(reader: BufferedReader) {
-        val rank = HashMap<String, Int>(60_000)
-        reader.useLines { lines -> lines.filter { it.isNotEmpty() }.forEach { rank[it] = rank.size } }
-        SHORTCUTS.keys.forEach { if (it != "i") rank.remove(it) }
-        LOCAL.split(' ').forEach { if (it !in rank) rank[it] = LOCAL_RANK }
+    /** Takes the words of [language], the most common first. Without a [reader] only learned words are offered. */
+    fun load(reader: BufferedReader?, language: Language = Language.ENGLISH) {
+        val rank = HashMap<String, Int>(if (reader == null) 16 else 60_000)
+        reader?.useLines { lines -> lines.filter { it.isNotEmpty() }.forEach { rank[it] = rank.size } }
+        if (language.code == "en") {
+            SHORTCUTS.keys.forEach { if (it != "i") rank.remove(it) }
+            LOCAL.split(' ').forEach { if (it !in rank) rank[it] = LOCAL_RANK }
+        }
         val sorted = rank.keys.toTypedArray()
         Arrays.sort(sorted)
-        dictionary = Dictionary(rank, sorted)
+        dictionary = Dictionary(language, rank, sorted)
     }
+
+    private fun lower(w: String) = dictionary?.language?.lower(w) ?: w.lowercase(Locale.ROOT)
 
     fun setEmoji(byWord: Map<String, List<String>>) { emojiFor = byWord }
 
     fun known(word: String): Boolean {
-        val w = word.lowercase(Locale.ROOT)
+        val w = lower(word)
         return dictionary?.rank?.containsKey(w) == true || count(w) >= KNOWN
     }
 
     fun learn(word: String, times: Int) {
-        val w = word.lowercase(Locale.ROOT)
-        if (w.length !in 2..MAX_WORD || w in SHORTCUTS || dictionary?.rank?.containsKey(w) == true) return
+        val w = lower(word)
+        if (w.length !in 2..MAX_WORD || (w in SHORTCUTS && dictionary?.english != false) || dictionary?.rank?.containsKey(w) == true) return
         if (learned.size > MAX_LEARNED && !learned.containsKey(w)) return
         learned[w] = min(99, count(w) + times)
     }
 
     /** Remembers that [next] followed [first]. Only words already known, so nothing odd is kept by accident. */
     fun learnPair(first: String, next: String) {
-        val a = first.lowercase(Locale.ROOT); val b = next.lowercase(Locale.ROOT)
+        val a = lower(first); val b = lower(next)
         if (a.length > MAX_WORD || !known(a) || !known(b)) return
         val key = "$a $b"
         if (pairs.size >= MAX_LEARNED && !pairs.containsKey(key)) return
@@ -75,7 +96,7 @@ class WordEngine {
         val found = dict.swipe.read(line, n, keyX, keyY, unit, learned.entries.filter { it.value >= KNOWN }.map { it.key })
         // "helllo" is drawn just as "hello" is, so a slip that was once learned must not take its place.
         val real = found.filter { it in dict.rank }.mapTo(HashSet()) { path(it) }
-        return found.filter { it in dict.rank || '\'' in it || path(it) !in real }.map { if (it in PROPER || it in NAMES) up(it) else it }
+        return found.filter { it in dict.rank || '\'' in it || path(it) !in real }.map { if (dict.english && (it in PROPER || it in NAMES)) up(it) else it }
     }
 
     /** A word with its doubled letters written once: the keys that a finger passes. */
@@ -83,19 +104,21 @@ class WordEngine {
 
     /** What to offer when a word is finished: words that may follow, and emoji for what was just said. */
     fun after(before: CharSequence?): Suggestions {
-        if (before.isNullOrBlank() || dictionary == null) return Suggestions()
-        val words = before.split(NOT_WORD).filter { it.isNotEmpty() }.map { it.lowercase(Locale.ROOT) }
+        val dict = dictionary
+        if (before.isNullOrBlank() || dict == null) return Suggestions()
+        val words = before.split(NOT_WORD).filter { it.isNotEmpty() }.map { dict.language.lower(it) }
         val last = words.lastOrNull() ?: return Suggestions()
         val items = ArrayList<String>(4)
         val ended = before.trimEnd().last()
-        if (ended.isLetter() || ended == ',') {
+        if (wordChar(ended) || ended == ',' || ended == '،') {
             pairs.entries.filter { it.key.startsWith("$last ") && it.value >= KNOWN }.sortedByDescending { it.value }.take(2)
                 .forEach { items += it.key.substringAfter(' ') }
-            for (w in NextWords.after(last)) if (items.size < 3 && w !in items) items += w
-            for (i in items.indices) if (items[i] == "i" || items[i] in NAMES) items[i] = up(items[i])
+            if (dict.english) for (w in NextWords.after(last)) if (items.size < 3 && w !in items) items += w
+            if (dict.english) for (i in items.indices) if (items[i] == "i" || items[i] in NAMES) items[i] = up(items[i])
         }
         val emoji = LinkedHashSet<String>()
-        for (w in words.takeLast(4).asReversed()) if (w.length > 2 && w !in DULL) (emojiFor[w] ?: emojiFor[stem(w)])?.let { emoji += it }
+        // The emoji are listed by English words; in Spanish "pie" is a foot.
+        if (dict.english) for (w in words.takeLast(4).asReversed()) if (w.length > 2 && w !in DULL) (emojiFor[w] ?: emojiFor[stem(w)])?.let { emoji += it }
         val room = 4 - min(items.size, if (emoji.isEmpty()) 4 else 2)
         while (emoji.isNotEmpty() && items.size > 2) items.removeAt(items.size - 1)
         items += emoji.take(room)
@@ -113,29 +136,39 @@ class WordEngine {
     fun autoCorrection(word: String): String? {
         val dict = dictionary ?: return null
         if (word.isEmpty() || word.length > MAX_WORD) return null
-        val lower = word.lowercase(Locale.ROOT)
-        val short = lower in SHORTCUTS
-        if (!short && lower.length < 4) return null
-        return replacement(dict, word, lower)?.takeIf { it != word }
+        val lower = dict.language.lower(word)
+        val fixed = replacement(dict, word, lower)?.takeIf { it != word } ?: return null
+        return fixed.takeIf { sure(dict, lower, it) }
+    }
+
+    /**
+     * Whether a correction may happen by itself. The other languages bend their words into many forms that no list
+     * holds, so there only missing accents and slips in quite common words are put right without asking.
+     */
+    private fun sure(dict: Dictionary, lower: String, fixed: String): Boolean {
+        if (dict.english) return lower in SHORTCUTS || lower.length >= 4
+        val f = dict.language.lower(fixed)
+        if (dict.bare[lower] == f) return true
+        return dict.language.cased && lower.length >= 5 && (dict.rank[f] ?: Int.MAX_VALUE) < SURE_RANK
     }
 
     fun suggest(word: String, autocorrect: Boolean): Suggestions {
         val dict = dictionary ?: return Suggestions(word)
         if (word.isEmpty() || word.length > MAX_WORD) return Suggestions(word)
-        val lower = word.lowercase(Locale.ROOT)
+        val lower = dict.language.lower(word)
         val items = ArrayList<String>(4)
         var auto = -1
         items += word
         val fixed = replacement(dict, word, lower)
         if (fixed != null && fixed != word) {
             items += fixed
-            if (autocorrect && (lower in SHORTCUTS || lower.length >= 4)) auto = 1
+            if (autocorrect && sure(dict, lower, fixed)) auto = 1
         }
-        val emoji = if (lower in DULL) null else emojiFor[lower] ?: emojiFor[stem(lower)]
+        val emoji = if (!dict.english || lower in DULL) null else emojiFor[lower] ?: emojiFor[stem(lower)]
         val limit = if (emoji == null) 3 else 2
         for (w in completions(dict, lower)) {
             if (items.size >= limit) break
-            val shown = matchCase(word, w)
+            val shown = cased(dict, word, w)
             if (shown !in items) items += shown
         }
         emoji?.forEach { if (items.size < 4) items += it }
@@ -143,13 +176,18 @@ class WordEngine {
     }
 
     private fun replacement(dict: Dictionary, word: String, lower: String): String? {
-        SHORTCUTS[lower]?.let { return if (word[0].isUpperCase()) up(it) else it }
-        val plain = lower.all { it in 'a'..'z' }
+        if (dict.english) SHORTCUTS[lower]?.let { return if (word[0].isUpperCase()) up(it) else it }
+        val plain = if (dict.english) lower.all { it in 'a'..'z' } else lower.all { dict.language.knows(it) }
         val oddCase = word.length > 1 && word.substring(1) != lower.substring(1)
+        if (plain && !oddCase && count(lower) < KNOWN) dict.bare[lower]?.let { return cased(dict, word, it) }
         if (!plain || oddCase || lower.length < 3 || known(lower)) return null
         if (lower.length == 3 && hasPrefix(dict, lower)) return null
-        return correction(dict, lower)?.let { matchCase(word, it) }
+        if (dict.rank.isEmpty()) return null
+        return correction(dict, lower)?.let { cased(dict, word, it) }
     }
+
+    private fun cased(dict: Dictionary, typed: String, word: String) =
+        if (dict.english) matchCase(typed, word) else matchCase(typed, word, dict.language)
 
     /** The best few words starting with [prefix], without building a map of every match. */
     private fun completions(dict: Dictionary, prefix: String): List<String> {
@@ -184,17 +222,21 @@ class WordEngine {
             if (total < bestScore || (total == bestScore && w < best!!)) { best = w; bestScore = total }
         }
         val n = word.length
+        val language = dict.language
+        val letters = if (dict.english) A_TO_Z else language.alphabet
         for (i in 0 until n) {
             val before = word.substring(0, i)
             val after = word.substring(i + 1)
             val c = word[i]
             consider(before + after, if (i > 0 && word[i - 1] == c) 0 else if (i == 0) 12000 else 3000)
             if (i + 1 < n) consider(before + word[i + 1] + c + word.substring(i + 2), 0)
-            for (r in 'a'..'z') if (r != c) {
-                consider(before + r + after, (if (near(c, r)) 2000 else 7000) + if (i == 0) 3000 else 0)
+            for (r in letters) if (r != c) {
+                val near = if (dict.english) near(c, r) else language.near(c, r)
+                consider(before + r + after, if (language.cased && !dict.english && language.sameKey(c, r)) 0
+                    else (if (near) 2000 else 7000) + if (i == 0) 3000 else 0)
             }
         }
-        if (n >= 4) for (i in 1..n) for (c in 'a'..'z') {
+        if (n >= 4) for (i in 1..n) for (c in letters) {
             val doubled = word[i - 1] == c || (i < n && word[i] == c)
             consider(word.substring(0, i) + c + word.substring(i), if (doubled) 0 else 2500)
         }
@@ -224,9 +266,18 @@ class WordEngine {
         private const val MAX_LEARNED = 1500
         private const val LOCAL_RANK = 9000
         private const val KEEP = 6
+        private const val SURE_RANK = 4000
+        private val A_TO_Z = CharArray(26) { 'a' + it }
         private val ROWS = arrayOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
 
-        fun wordChar(c: Char) = c.isLetter() || c == '\''
+        /** Letters, and the signs that Hindi, Urdu and others write on or between them. */
+        fun wordChar(c: Char): Boolean {
+            if (c.isLetter() || c == '\'') return true
+            if (c < '\u0590') return false
+            if (c == '\u200c' || c == '\u200d') return true
+            val t = Character.getType(c)
+            return t == Character.NON_SPACING_MARK.toInt() || t == Character.COMBINING_SPACING_MARK.toInt()
+        }
 
         /** The word being typed at the end of [before], or "" inside links, tags, addresses and numbers. */
         fun lastWord(before: CharSequence?): String {
@@ -240,6 +291,13 @@ class WordEngine {
                 if (c == '.' && i > 1 && !before[i - 2].isWhitespace()) return ""
             }
             return before.subSequence(i, before.length).toString()
+        }
+
+        fun matchCase(typed: String, word: String, language: Language): String = when {
+            !language.cased -> word
+            typed.length > 1 && typed == language.upper(typed) && typed != language.lower(typed) -> language.upper(word)
+            typed.isNotEmpty() && typed[0].isUpperCase() -> language.capital(word)
+            else -> word
         }
 
         fun matchCase(typed: String, word: String): String {
@@ -266,7 +324,7 @@ class WordEngine {
             return false
         }
 
-        private val NOT_WORD = Regex("[^\\p{L}']+")
+        private val NOT_WORD = Regex("[^\\p{L}\\p{M}\u200c\u200d']+")
         private val PROPER = setOf("i'm", "i've", "i'll", "i'd")
         /** Words whose emoji would only be in the way. */
         private val DULL = ("the and for you are was not but all can had her his one our out has how its who did get let may new now " +

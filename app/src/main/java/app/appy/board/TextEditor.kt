@@ -17,6 +17,11 @@ class TextEditor(
     var suggest = false
     var autocorrect = false
     var doubleSpacePeriod = true
+    /** The letters a message is written in. Anything but plain goes without suggestions and is never learned. */
+    var writing = LetterStyle.PLAIN
+    /** The full stop of the language, and whether its text runs from right to left. */
+    var stop = '.'
+    var rtl = false
 
     /** Set right after a correction, so that backspace can bring back what was typed. */
     private var undoTyped: String? = null
@@ -37,7 +42,35 @@ class TextEditor(
     fun type(text: String) {
         val ic = connection() ?: return
         undoTyped = null
-        if (text.length == 1 && text in ".,?!:;") endWord(ic, text) else ic.commitText(text, 1)
+        if (text.length == 1 && text in ".,?!:;،؟؛।۔") endWord(ic, text) else ic.commitText(writing.write(text), 1)
+    }
+
+    /** Writes the selected text again in [style]. False if nothing is selected. */
+    fun restyle(style: LetterStyle): Boolean {
+        val ic = connection() ?: return false
+        val chosen = ic.getSelectedText(0)
+        if (chosen.isNullOrEmpty()) return false
+        undoTyped = null
+        ic.commitText(style.write(LetterStyle.plain(chosen.toString())), 1)
+        return true
+    }
+
+    /** Everything in the field, or what is selected, up to [most] characters each way. */
+    fun allText(most: Int): String {
+        val ic = connection() ?: return ""
+        ic.getSelectedText(0)?.let { if (it.isNotEmpty()) return it.toString() }
+        return ic.getTextBeforeCursor(most, 0)?.toString().orEmpty() + ic.getTextAfterCursor(most, 0)?.toString().orEmpty()
+    }
+
+    /** Takes away what [allText] gave. */
+    fun clearAll(most: Int) {
+        val ic = connection() ?: return
+        undoTyped = null
+        ic.beginBatchEdit()
+        if (ic.getSelectedText(0).isNullOrEmpty())
+            ic.deleteSurroundingText(ic.getTextBeforeCursor(most, 0)?.length ?: 0, ic.getTextAfterCursor(most, 0)?.length ?: 0)
+        else ic.commitText("", 1)
+        ic.endBatchEdit()
     }
 
     /** Text that is not part of a word: emoji and pasted clips. */
@@ -58,9 +91,10 @@ class TextEditor(
         val ic = connection() ?: return ""
         val before = ic.getTextBeforeCursor(1, 0)
         val gap = if (before.isNullOrEmpty() || before[0].isWhitespace() || before[0] in "([{\"'/@#-") "" else " "
-        ic.commitText(gap + word, 1)
+        val written = gap + writing.write(word)
+        ic.commitText(written, 1)
         undoTyped = ""
-        undoFixed = gap + word
+        undoFixed = written
         lastSpace = 0
         return word
     }
@@ -88,8 +122,8 @@ class TextEditor(
         undoTyped = null
         if (policy.correct && suggest && doubleSpacePeriod && now - lastSpace < DOUBLE_SPACE_MS) {
             val before = ic.getTextBeforeCursor(2, 0)
-            if (before != null && before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()) {
-                replace(ic, 1, ". ")
+            if (before != null && before.length == 2 && before[1] == ' ' && (before[0].isLetterOrDigit() || WordEngine.wordChar(before[0]))) {
+                replace(ic, 1, "$stop ")
                 lastSpace = 0
                 return
             }
@@ -113,11 +147,23 @@ class TextEditor(
                 var end = before.length
                 while (end > 0 && before[end - 1].isWhitespace()) end--
                 var start = end
-                while (start > 0 && WordEngine.wordChar(before[start - 1])) start--
+                while (start > 0) {
+                    val c = Character.codePointBefore(before, start)
+                    if (!WordEngine.wordChar(before[start - 1]) && !LetterStyle.isStyled(c)) break
+                    start -= Character.charCount(c)
+                }
                 if (start < before.length) {
                     ic.deleteSurroundingText(before.length - start, 0)
                     return
                 }
+            }
+        }
+        // An underlined letter is a letter and a line; one press takes both.
+        if (!wholeWord && ic.getSelectedText(0).isNullOrEmpty()) {
+            val two = ic.getTextBeforeCursor(2, 0)
+            if (two != null && two.length == 2 && (two[1] == LetterStyle.UNDER || two[1] == LetterStyle.THROUGH) && !two[0].isSurrogate()) {
+                ic.deleteSurroundingText(2, 0)
+                return
             }
         }
         // A key event, not a length: the app knows where an emoji made of several parts begins.
@@ -141,7 +187,7 @@ class TextEditor(
         val ic = connection() ?: return
         undoTyped = null
         // At the edge of the text an arrow key would jump out of the field.
-        val beyond = if (steps < 0) ic.getTextBeforeCursor(1, 0) else ic.getTextAfterCursor(1, 0)
+        val beyond = if (steps < 0 != rtl) ic.getTextBeforeCursor(1, 0) else ic.getTextAfterCursor(1, 0)
         if (beyond != null && beyond.isEmpty()) return
         val code = if (steps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
         repeat(min(12, abs(steps))) { sendKey(code, 0) }
@@ -181,7 +227,7 @@ class TextEditor(
             }
             if (policy.mayLearn) { engine.learn(word, 1); learnPair(ic, word, word) }
         }
-        ic.commitText(end, 1)
+        ic.commitText(writing.write(end), 1)
     }
 
     /** [word] is still in the text; what matters is the one before it. */

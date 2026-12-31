@@ -16,7 +16,7 @@ class Icons(private val dp: Float) {
         else FloatArray(part.size) { part[it].toFloat() } } }
 
     fun draw(c: Canvas, p: Paint, icon: Icon, x: Float, y: Float, colour: Int, filled: Boolean = false,
-             underline: Boolean = false, cross: Int = 0, tool: Int = 0) {
+             underline: Boolean = false, cross: Int = 0, tool: Int = 0, galaxy: Boolean = false) {
         path.rewind()
         p.shader = null
         p.color = colour
@@ -26,13 +26,15 @@ class Icons(private val dp: Float) {
         p.style = if (filled) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
         when (icon) {
             Icon.SHIFT -> {
-                line(x, y, 0f, -8.5f, 8.5f, .5f, 4f, .5f, 4f, 6f, -4f, 6f, -4f, .5f, -8.5f, .5f)
+                if (galaxy) line(x, y, 0f, -8.6f, 7.6f, -.6f, 3.7f, -.6f, 3.7f, 7f, -3.7f, 7f, -3.7f, -.6f, -7.6f, -.6f)
+                else line(x, y, 0f, -8.5f, 8.5f, .5f, 4f, .5f, 4f, 6f, -4f, 6f, -4f, .5f, -8.5f, .5f)
                 path.close()
                 c.drawPath(path, p)
                 if (underline) c.drawLine(x - 4 * dp, y + 9.6f * dp, x + 4 * dp, y + 9.6f * dp, p)
             }
             Icon.DELETE -> {
-                line(x, y, -11f, 0f, -4.5f, -7f, 10f, -7f, 10f, 7f, -4.5f, 7f)
+                if (galaxy) line(x, y, -9.5f, 0f, -4.2f, -5.8f, 9f, -5.8f, 9f, 5.8f, -4.2f, 5.8f)
+                else line(x, y, -11f, 0f, -4.5f, -7f, 10f, -7f, 10f, 7f, -4.5f, 7f)
                 path.close()
                 c.drawPath(path, p)
                 if (filled) p.color = cross
@@ -50,8 +52,8 @@ class Icons(private val dp: Float) {
                 c.drawCircle(x + 3.2f * dp, y - 2.6f * dp, 1.3f * dp, p)
             }
             Icon.ENTER -> {
-                line(x, y, 8f, -6f, 8f, 2f, -8f, 2f)
-                line(x, y, -3.5f, -2.5f, -8f, 2f, -3.5f, 6.5f)
+                if (galaxy) { line(x, y, 7.5f, -7f, 7.5f, 2.6f, -7.5f, 2.6f); line(x, y, -3.6f, -1.3f, -7.5f, 2.6f, -3.6f, 6.5f) }
+                else { line(x, y, 8f, -6f, 8f, 2f, -8f, 2f); line(x, y, -3.5f, -2.5f, -8f, 2f, -3.5f, 6.5f) }
                 c.drawPath(path, p)
             }
             Icon.TOOL -> art(c, p, x, y, tool)
@@ -85,6 +87,7 @@ class Icons(private val dp: Float) {
         const val KEYS = 21; const val PENCIL = 22; const val TICK = 23
         const val TAB_HOME = 24; const val TAB_LOOK = 25; const val TAB_KEYS = 26; const val TAB_TYPING = 27
         const val MENU = 28; const val GRIP = 29; const val LETTER = 30; const val CLOSE = 31
+        const val FANCY = 32; const val EFFECTS = 33; const val FACE = 34; const val LANGUAGES = 35; const val GLOBE = 10
 
         /** On a 24 by 24 grid: lines, or "o x y radius" for a circle. The first twelve follow [Tool]. */
         private val ART = arrayOf(
@@ -121,6 +124,10 @@ class Icons(private val dp: Float) {
             "4.5 8 19.5 8|4.5 12 14.5 12|4.5 16 19.5 16",
             "6 9.5 18 9.5|6 14.5 18 14.5",
             "5 19 11.4 5 12.6 5 19 19|7.4 14 16.6 14",
-            "6 6 18 18|18 6 6 18")
+            "6 6 18 18|18 6 6 18",
+            "3.5 18.5 8.6 5.5 13.7 18.5|5.3 14 11.9 14|o 17.6 15.4 2.9|20.6 11.9 20.6 18.5",
+            "10 4.5 11.8 10.2 17.5 12 11.8 13.8 10 19.5 8.2 13.8 2.5 12 8.2 10.2 10 4.5|18.5 3.4 18.5 7.6|16.4 5.5 20.6 5.5|o 18.6 18 1.4",
+            "o 12 12 8.6|9 9.6 9 10.2|15 9.6 15 10.2|7.8 13.8 9.4 15.8 12 16.6 14.6 15.8 16.2 13.8",
+            "3.5 19.5 7.8 9 12.1 19.5|5 16 10.6 16|12 5.4 21 5.4|16.5 3.2 16.5 5.4|19.8 5.4 18 9.4 13.4 12.8|14.2 8 16.6 10.6 20.8 12.8")
     }
 }

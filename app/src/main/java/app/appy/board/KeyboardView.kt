@@ -22,7 +22,6 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.OverScroller
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
@@ -54,6 +53,9 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
         /** A line drawn over the letters: x, y, x, y… of which [n] numbers count. */
         fun onSwipe(line: FloatArray, n: Int, keyX: FloatArray, keyY: FloatArray, unit: Float)
         fun onMic()
+        fun onLanguage(by: Int)
+        fun onLanguages()
+        fun onStyle(style: LetterStyle)
         fun onVoiceLeft()
         fun onFeedback(feel: Feel)
     }
@@ -68,6 +70,9 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
         private const val TRAIL = 1600
         private const val LATE_MS = 40L
         private const val JELLY_MS = 320f
+        private const val PINCH = 24
+        /** Debug builds only. */
+        var slow = 1L
     }
 
     var listener: Listener? = null
@@ -78,7 +83,30 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
         set(v) { field = v; if (page == Page.CLIPS) relayout() }
     /** The tools in the listener's own order. The first few stand in the bar while there is nothing to suggest. */
     var tools: List<Tool> = Tool.USUAL
-        set(v) { if (field != v) { field = v; relayout(); nodes.changed() } }
+        set(v) { if (field != v) { field = v; fillBar(); relayout(); nodes.changed() } }
+    /** The tools that stand in the bar now. */
+    internal var bar: List<Tool> = tools.take(Tool.ON_BAR); private set
+    private fun fillBar() {
+        val first = tools.take(Tool.ON_BAR)
+        // The Galaxy arrangement has no emoji key below, so the bar always has one.
+        bar = if (style.galaxy && Tool.EMOJI !in first) (first.take(1) + Tool.EMOJI + first.drop(1)).take(Tool.ON_BAR) else first
+    }
+
+    /** The languages to choose from, and the one on the keys. */
+    var languages: List<Language> = listOf(Language.ENGLISH)
+        set(v) { if (field != v) { field = v; painter.hold(pictureSpec); relayout(); nodes.changed() } }
+    var language: Language = Language.ENGLISH
+        set(v) {
+            if (field === v) return
+            field = v
+            keyX = FloatArray(v.keys); keyY = FloatArray(v.keys)
+            painter.hold(pictureSpec)
+            relayout()
+            nodes.changed()
+        }
+    /** How the letters of a message are written. */
+    var writing = LetterStyle.PLAIN
+        set(v) { if (field != v) { field = v; invalidate(); nodes.changed() } }
     /** Whether a line across the letters writes a word. */
     var swipeWriting = false
     var voice = VoiceState()
@@ -153,8 +181,11 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
     private val trail = FloatArray(TRAIL)
     private var trailSize = 0
     private var swiping = false
-    private val keyX = FloatArray(26)
-    private val keyY = FloatArray(26)
+    private var keyX = FloatArray(Language.ENGLISH.keys)
+    private var keyY = FloatArray(Language.ENGLISH.keys)
+    private var pinched = 0
+    private val motion = KeyMotion()
+    private val effects = Effects(dp)
     private var openedAt = 0L
     private var selecting = false
 
@@ -204,8 +235,11 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
 
     fun setStyle(s: Style) {
         if (s == style && layout != null) return
+        effects.set(s)
+        if (layout != null && s.still() == style.still()) { style = s; invalidate(); return }
         painter.reset(s, pictureSpec)
         style = s
+        fillBar()
         regular = Fonts.face(context, s.fontFile, s.font)
         applyStyleToPaints()
         layout = null
@@ -228,6 +262,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
     fun freeMemory() = painter.drop()
 
     private fun applyStyleToPaints() {
+        lighten()
         fun white(a: Int) = a shl 24 or 0xffffff
         val dark = style.dark
         glowPaint.shader = RadialGradient(0f, 0f, 92 * dp,
@@ -249,11 +284,12 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) = relayout()
 
-    private fun relayout() { layout = null; invalidate() }
+    private fun relayout() { layout = null; motion.clear(); invalidate() }
 
     private fun spec(p: Page) = LayoutSpec(p, kind, enterLabel, width, height, inset, dp, barHeight, style.lift, style.gap,
         style.hand, style.numberRow, style.landscape, if (p == Page.CLIPS) clips else emptyList(),
-        if (p == Page.TOOLS) tools else Tool.USUAL)
+        if (p == Page.TOOLS) tools else Tool.USUAL,
+        if (p == Page.LETTERS || p == Page.SYMBOLS || p == Page.MORE_SYMBOLS) language else Language.ENGLISH, languages.size > 1, style.galaxy)
 
     /** The parts of a spec that change the picture; the words on the keys are drawn on top of it. */
     private fun LayoutSpec.forPicture() = copy(enterLabel = null, tools = Tool.USUAL, clips = List(min(6, clips.size)) { "" },
@@ -285,6 +321,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
     override fun onDraw(c: Canvas) {
         val l = ensureLayout() ?: return
         val now = SystemClock.uptimeMillis()
+        val beat = moment()
         var again = false
         val picture = pictureSpec?.let { painter.get(it) }
         if (picture != null) {
@@ -315,15 +352,21 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
             again = true
         }
         val list = l.keys
-        for (i in list.indices) drawKey(c, list[i])
+        for (i in list.indices) {
+            val k = list[i]
+            val pushed = if (style.press == KeyMotion.OFF) Float.NaN else motion.of(k, beat)
+            if (pushed.isNaN()) drawKey(c, k) else { drawMoving(c, k, pushed, picture); again = true }
+        }
         when (page) {
             Page.EMOJI -> again = drawEmoji(c) or again
             Page.TOOLS -> title(c, "Tools")
             Page.VOICE -> { title(c, voice.message); drawVoice(c) }
             Page.EDIT -> title(c, "Edit text")
+            Page.FONTS -> title(c, if (writing == LetterStyle.PLAIN) "Letters for your message" else writing.write("Writing in " + writing.label))
             Page.CLIPS -> title(c, if (clips.isEmpty()) "Clipboard is empty. Copy something first." else "Tap to paste")
             else -> drawBar(c)
         }
+        again = effects.draw(c, beat) or again
         val held = down
         val fading = ghost
         if (alternates != null) drawAlternates(c, picture)
@@ -398,13 +441,86 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
         if (page == Page.LETTERS && shift > SHIFT_OFF && k.code == KeyCode.CHAR) upper(k.label) else k.label
 
     private val capitals = HashMap<String, String>()
-    private fun upper(s: String) = capitals.getOrPut(s) { s.uppercase(Locale.ROOT) }
+    private var capitalsOf = language
+    private fun upper(s: String): String {
+        if (capitalsOf !== language) { capitals.clear(); capitalsOf = language }
+        return capitals.getOrPut(s) { language.shifted(s) }
+    }
+
+    /** What to draw for characters that cannot be seen by themselves. */
+    private fun visible(s: String): String {
+        val c = s.singleOrNull() ?: return s
+        return when (c) { '\u200c' -> "‹|›"; in '\u064b'..'\u0652', '\u0670' -> marks.getOrPut(s) { "ـ$s" }; else -> s }
+    }
+    private val marks = HashMap<String, String>()
+
+    /** A key on its way in or out: the backdrop where it stood, then the key itself, smaller, flatter or swung wide. */
+    private fun drawMoving(c: Canvas, k: Key, pushed: Float, picture: Bitmap?) {
+        val sx: Float; val sy: Float; val dy: Float
+        if (style.press == KeyMotion.SQUISH) { sx = 1 + .09f * pushed; sy = 1 - .24f * pushed; dy = k.h * .1f * pushed }
+        else { sx = 1 - .17f * pushed; sy = sx; dy = if (pushed < 0) k.h * .16f * pushed else 0f }
+        val cx = k.centerX; val cy = k.centerY
+        val bare = painter.bare
+        val glass = hasGlass(k) && picture != null && bare != null
+        val r = radius(k)
+        if (glass) {
+            val m = min(3f * dp, style.gap * dp / 2)
+            c.save()
+            // Its shadow fell mostly downwards, so more is wiped there.
+            c.clipRect(k.x - m, k.y - m, k.x + k.w + m, k.y + k.h + min(4.6f * dp, ((if (style.landscape) 1.5f else 4.5f) + style.gap) * dp / 2))
+            box.set(0f, 0f, width.toFloat(), height.toFloat())
+            picturePaint.alpha = 255
+            c.drawBitmap(bare!!, null, box, picturePaint)
+            c.restore()
+        }
+        c.save()
+        c.translate(cx, cy + dy)
+        c.scale(sx, sy)
+        c.translate(-cx, -cy)
+        if (glass) {
+            fill.color = if (style.dark) 0x30000000 else 0x1814203a
+            c.drawRoundRect(k.x - dp, k.y + dp, k.x + k.w + dp, k.y + k.h + 2.4f * dp, r + dp, r + dp, fill)
+            box.set(k.x, k.y, k.x + k.w, k.y + k.h)
+            bubblePath.rewind()
+            bubblePath.addRoundRect(box, r, r, Path.Direction.CW)
+            c.save()
+            c.clipPath(bubblePath)
+            c.drawBitmap(picture!!, 0f, 0f, null)
+            c.restore()
+            fill.color = ((if (style.dark) 52 else 96) * max(0f, pushed)).toInt() shl 24 or 0xffffff
+            roundKey(c, k)
+        }
+        drawKey(c, k)
+        c.restore()
+    }
+
+    /** Lets the keys show what they do, for the settings: a few presses one after the other. */
+    fun perform() {
+        val l = ensureLayout() ?: return
+        val some = l.keys.filter { it.code == KeyCode.CHAR && it.digit.isEmpty() }
+        if (some.size < 9) return
+        timer.removeCallbacksAndMessages(null)
+        for ((i, at) in intArrayOf(1, 4, 7, some.size - 4).withIndex()) {
+            timer.postDelayed({ press(some[at]); invalidate() }, 60L + i * 190)
+            timer.postDelayed({ motion.release(moment()); invalidate() }, 150L + i * 190)
+        }
+    }
+
+    /** The time for key movement and effects. Debug builds can slow it down, to film it. */
+    private fun moment() = if (BuildConfig.DEBUG) SystemClock.uptimeMillis() / slow else SystemClock.uptimeMillis()
+
+    private fun press(k: Key) {
+        if (style.press != KeyMotion.OFF) motion.press(k, moment())
+        effects.burst(k.centerX, k.centerY)
+    }
 
     internal fun isOn(t: Tool) = when (t) {
         Tool.SOUND -> soundOn
         Tool.VIBRATION -> vibrationOn
         Tool.NUMBERS -> style.numberRow
         Tool.ONE_HAND -> style.hand > 0
+        Tool.FONTS -> writing != LetterStyle.PLAIN
+        Tool.EFFECTS -> style.effect != Effects.OFF
         else -> false
     }
 
@@ -413,38 +529,45 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
         val x = k.centerX
         val y = k.centerY
         var colour = if (k.style == KeyStyle.ACCENT) -1 else ink
-        if ((k === down && k.code != KeyCode.CHAR) || (k.code == KeyCode.SHIFT && shift > SHIFT_OFF)) {
+        if ((k === down && k.code != KeyCode.CHAR) || (k.code == KeyCode.SHIFT && shift > SHIFT_OFF && !style.galaxy)) {
             fill.color = if (k.style == KeyStyle.ACCENT) 0x40ffffff else if (style.dark) 0x4cffffff else 0xb0ffffff.toInt()
             roundKey(c, k)
         }
         when (k.code) {
             KeyCode.CHAR -> {
                 val label = if (style.capsLabels && page == Page.LETTERS) upper(k.label) else shown(k)
-                text(c, label, x, y, (if (style.landscape) .86f else 1f) * 23.5f * dp * style.label, colour, regular, k.w)
-                if (style.hints && page == Page.LETTERS && !style.numberRow) {
-                    val i = "qwertyuiop".indexOf(k.label)
-                    if (i >= 0) text(c, DIGITS[i], k.x + k.w - 7 * dp, k.y + 8.5f * dp, 9 * dp, soft, medium, k.w)
-                }
+                text(c, visible(label), x, y, (if (style.landscape) .86f else 1f) * 23.5f * dp * style.label, colour, regular, k.w)
+                if (style.hints && k.digit.isNotEmpty() && !style.numberRow)
+                    text(c, k.digit, k.x + k.w - 7 * dp, k.y + 8.5f * dp, 9 * dp, soft, medium, k.w)
             }
-            KeyCode.SHIFT -> icons.draw(c, line, Icon.SHIFT, x, y, colour, filled = shift > SHIFT_OFF, underline = shift == SHIFT_LOCK)
-            KeyCode.DELETE -> icons.draw(c, line, Icon.DELETE, x, y, colour, filled = k === down,
+            KeyCode.SHIFT -> icons.draw(c, line, Icon.SHIFT, x, y, if (style.galaxy && shift > SHIFT_OFF) bright else colour, galaxy = style.galaxy, filled = shift > SHIFT_OFF, underline = shift == SHIFT_LOCK)
+            KeyCode.DELETE -> icons.draw(c, line, Icon.DELETE, x, y, colour, galaxy = style.galaxy, filled = k === down,
                 cross = if (style.dark) 0xff20242c.toInt() else -1)
             KeyCode.EMOJI -> icons.draw(c, line, Icon.SMILE, x, y, colour)
-            KeyCode.ENTER -> if (k.label.isEmpty()) icons.draw(c, line, Icon.ENTER, x, y, colour)
+            KeyCode.ENTER -> if (k.label.isEmpty()) icons.draw(c, line, Icon.ENTER, x, y, colour, galaxy = style.galaxy)
                 else text(c, k.label, x, y, 16 * dp, colour, medium, k.w - 8 * dp)
-            KeyCode.SPACE -> text(c, if (movingCursor) "‹   ›" else k.label, x, y, (if (movingCursor) 20 else 15) * dp, soft, regular, k.w)
+            KeyCode.SPACE -> text(c, if (movingCursor) "‹   ›" else spaceLabel(k), x, y, (if (movingCursor) 20 else if (style.galaxy) 13 else 15) * dp,
+                if (writing != LetterStyle.PLAIN) ink else soft, regular, k.w - 10 * dp)
+            KeyCode.LANGUAGE -> icons.draw(c, line, Icon.TOOL, x, y, colour, tool = Icons.GLOBE)
+            KeyCode.FONT -> {
+                val s = LetterStyle.entries[k.index]
+                if (s == writing && s != LetterStyle.PLAIN) { fill.color = style.accentColor; roundKey(c, k); colour = -1 }
+                if (s == LetterStyle.PICTURE) icons.draw(c, line, Icon.TOOL, x, y - 7 * dp, colour, tool = Icons.PICTURE)
+                else text(c, s.sample, x, y - 7 * dp, 18 * dp, colour, face, k.w - 8 * dp)
+                text(c, k.label, x, k.y + k.h - 10 * dp, 10.5f * dp, colour, medium, k.w - 5 * dp)
+            }
             KeyCode.HAND_OFF -> icons.draw(c, line, Icon.WHOLE, x, y, colour)
             KeyCode.HAND_SWAP -> icons.draw(c, line, if (style.hand == 2) Icon.LEFT else Icon.RIGHT, x, y, colour)
             KeyCode.TOOL -> {
                 if (isOn(Tool.entries[k.index])) { fill.color = style.accentColor; roundKey(c, k); colour = -1 }
-                icons.draw(c, line, Icon.TOOL, x, y - 8 * dp, colour, tool = k.index)
-                text(c, k.label, x, k.y + k.h - 11 * dp, 11.5f * dp, colour, medium, k.w - 6 * dp)
+                icons.draw(c, line, Icon.TOOL, x, y - 7 * dp, colour, tool = Tool.entries[k.index].art)
+                text(c, k.label, x, k.y + k.h - 10 * dp, 10.5f * dp, colour, medium, k.w - 5 * dp)
             }
             KeyCode.MIC -> {
                 if (voice.listening) { fill.color = 0x30ffffff; roundKey(c, k) }
                 c.save()
                 c.scale(1.7f, 1.7f, x, y)
-                icons.draw(c, line, Icon.TOOL, x, y, -1, tool = Tool.VOICE.ordinal)
+                icons.draw(c, line, Icon.TOOL, x, y, -1, tool = Tool.VOICE.art)
                 c.restore()
             }
             KeyCode.EDIT -> text(c, k.label, x, y, (if (k.label.length == 1) 22 else 14) * dp, colour, medium, k.w - 8 * dp)
@@ -455,6 +578,23 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
             KeyCode.CLIP -> drawClip(c, k, colour)
             else -> text(c, k.label, x, y, 15.5f * dp, colour, medium, k.w - 6 * dp)
         }
+    }
+
+    private val face: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    /** The accent, light enough to be read on a dark board. */
+    private var bright = -1
+    private fun lighten() {
+        if (!style.dark) { bright = style.accentColor; return }
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(style.accentColor, hsv)
+        bright = Glass.hsv(hsv[0], hsv[1].coerceIn(.3f, .55f), 1f)
+    }
+
+    private fun spaceLabel(k: Key) = when {
+        page != Page.LETTERS && page != Page.SYMBOLS && page != Page.MORE_SYMBOLS -> k.label
+        writing != LetterStyle.PLAIN -> writing.write(writing.label)
+        languages.size > 1 || style.galaxy -> language.name
+        else -> k.label
     }
 
     private fun drawClip(c: Canvas, k: Key, colour: Int) {
@@ -506,14 +646,15 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
         line.style = Paint.Style.FILL
     }
 
-    internal fun barCount() = if (suggestions.items.isEmpty()) min(Tool.ON_BAR, tools.size) else suggestions.items.size
+    internal fun barCount() = if (suggestions.items.isEmpty()) bar.size else suggestions.items.size
     internal fun barWidth() = width - 46 * dp
     internal fun barBottom() = barHeight
 
     private fun drawBar(c: Canvas) {
         val y = barHeight / 2 + 2 * dp
         fill.color = soft
-        for (i in -1..1 step 2) for (j in -1..1 step 2) {
+        if (style.galaxy) for (i in -1..1) c.drawCircle(width - 23 * dp + i * 6 * dp, y, 1.8f * dp, fill)
+        else for (i in -1..1 step 2) for (j in -1..1 step 2) {
             val gx = width - 23 * dp + i * 4.4f * dp
             val gy = y + j * 4.4f * dp
             c.drawRoundRect(gx - 3.2f * dp, gy - 3.2f * dp, gx + 3.2f * dp, gy + 3.2f * dp, 2 * dp, 2 * dp, fill)
@@ -524,8 +665,15 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
         if (suggestions.items.isEmpty()) {
             for (i in 0 until n) {
                 val x = (i + .5f) * cell
-                if (barDown == i) chip(c, x - 20 * dp, y - 17 * dp, x + 20 * dp, y + 17 * dp, 17 * dp)
-                icons.draw(c, line, Icon.TOOL, x, y, if (isOn(tools[i])) style.accentColor else ink, tool = tools[i].ordinal)
+                if (style.galaxy) {
+                    // Each tool on a round button of its own.
+                    fill.color = if (barDown == i) (if (style.dark) 0x58ffffff else 0xd0ffffff.toInt()) else if (style.dark) 0x26ffffff else 0x78ffffff
+                    c.drawCircle(x, y, 16 * dp, fill)
+                    c.save()
+                    c.scale(.84f, .84f, x, y)
+                } else if (barDown == i || (bar[i] == Tool.FONTS && isOn(Tool.FONTS))) chip(c, x - 20 * dp, y - 17 * dp, x + 20 * dp, y + 17 * dp, 17 * dp)
+                icons.draw(c, line, Icon.TOOL, x, y, if (isOn(bar[i])) bright else ink, tool = bar[i].art)
+                if (style.galaxy) c.restore()
             }
             return
         }
@@ -591,10 +739,10 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
             // The colours of the lens, for phones that cannot draw one.
             val a = (110 * alpha * style.prism).toInt() shl 24
             val size = 31 * dp * (.75f + .25f * ease)
-            text(c, shown(k), x - dp, popBox.centerY(), size, a or 0xff2d20, regular, w)
-            text(c, shown(k), x + dp, popBox.centerY(), size, a or 0x2060ff, regular, w)
+            text(c, visible(shown(k)), x - dp, popBox.centerY(), size, a or 0xff2d20, regular, w)
+            text(c, visible(shown(k)), x + dp, popBox.centerY(), size, a or 0x2060ff, regular, w)
         }
-        text(c, shown(k), x, popBox.centerY(), 31 * dp * (.75f + .25f * ease), (255 * alpha).toInt() shl 24 or (ink and 0xffffff), regular, w)
+        text(c, visible(shown(k)), x, popBox.centerY(), 31 * dp * (.75f + .25f * ease), (255 * alpha).toInt() shl 24 or (ink and 0xffffff), regular, w)
         return open < 1
     }
 
@@ -611,7 +759,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
         }
         val w = max(k.w * 1.45f, 44 * dp).roundToInt()
         val h = min(56 * dp, k.h * 1.25f).roundToInt()
-        val letter = shown(k)
+        val letter = visible(shown(k))
         lensShows = picture.generationId * 31 + letter.hashCode() * 7 + k.x.toInt() * 131 + k.y.toInt()
         val lens = pressLens ?: PressLens(dp).also { pressLens = it }
         lens.draw(c, popBox, w, h, 20 * dp, ease, style.prism * 1.7f, alpha, lensShows, { inside, iw, ih ->
@@ -636,7 +784,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
                 c.drawRoundRect(x - w / 2, alternatesBox.top + 4 * dp, x + w / 2, alternatesBox.bottom - 4 * dp, 13 * dp, 13 * dp, fill)
             }
             if (isEmoji(list[i])) emoji(c, list[i], x, alternatesBox.centerY(), 27 * dp)
-            else text(c, list[i], x, alternatesBox.centerY(), 24 * dp, if (i == alternate) -1 else ink, regular, w)
+            else text(c, visible(list[i]), x, alternatesBox.centerY(), 24 * dp, if (i == alternate) -1 else ink, regular, w)
         }
     }
 
@@ -808,6 +956,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
         val k = layout!!.keyAt(x, y) ?: return
         down = k
         touching = true
+        press(k)
         listener?.onFeedback(feel(k))
         when (k.code) {
             KeyCode.DELETE -> { listener?.onDelete(false); repeat.start(REPEAT_START_MS) }
@@ -857,6 +1006,16 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
             if (steps != 0) { cursorX += steps * 9 * dp; cursorMoved = true; listener?.onCursor(steps); listener?.onFeedback(Feel.TICK) }
             return
         }
+        if (k.code == KeyCode.SPACE) {
+            // A quick slide along the space key changes the language; holding it first moves the cursor.
+            if (!longDone && languages.size > 1 && page == Page.LETTERS && abs(x - downX) > 44 * dp) {
+                longDone = true
+                longPress.stop()
+                listener?.onFeedback(Feel.TICK)
+                listener?.onLanguage(if (x < downX) 1 else -1)
+            }
+            return
+        }
         if (k.code == KeyCode.DELETE && downX - x > 30 * dp * (swiped + 1)) {
             repeat.stop()
             swiped++
@@ -867,11 +1026,14 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
         if (k.code == KeyCode.CHAR && swipeWriting && page == Page.LETTERS) {
             mark(x, y)
             // Less than about a key's width is an unsteady tap; more is writing.
-            if (!swiping && k.label[0] in 'a'..'z' && hypot(x - downX, y - downY) > .95f * (k.touchRight - k.touchLeft)) {
+            if (!swiping && language.slot(k.label[0]) >= 0 && hypot(x - downX, y - downY) > max(.95f * (layout?.letterWidth ?: 0f), 30 * dp)) {
                 swiping = true
                 longPress.stop()
                 ghost = null
+                motion.release(moment())
+                pinched = 0
             }
+            if (swiping && trailSize / PINCH > pinched) { pinched = trailSize / PINCH; effects.burst(x, y, few = true) }
             if (swiping) return
         }
         if (k.code == KeyCode.CHAR && hypot(x - downX, y - downY) > 14 * dp) {
@@ -885,6 +1047,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
     }
 
     private fun finish(at: Long) {
+        motion.release(moment())
         longPress.stop()
         repeat.stop()
         val k = down
@@ -921,7 +1084,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
             KeyCode.CHAR -> { l.onText(shown(k)); after(k) }
             KeyCode.SPACE -> {
                 l.onSpace()
-                if (page == Page.SYMBOLS || page == Page.MORE_SYMBOLS || page == Page.TOOLS || page == Page.VOICE) show(Page.LETTERS)
+                if (page == Page.SYMBOLS || page == Page.MORE_SYMBOLS || page == Page.TOOLS || page == Page.FONTS || page == Page.VOICE) show(Page.LETTERS)
             }
             KeyCode.ENTER -> l.onEnter()
             KeyCode.TO_SYMBOLS -> show(Page.SYMBOLS)
@@ -936,6 +1099,8 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
             KeyCode.EDIT -> l.onEdit(EditAction.entries[k.index], selecting)
             KeyCode.TOOL -> use(Tool.entries[k.index])
             KeyCode.MIC -> l.onMic()
+            KeyCode.LANGUAGE -> l.onLanguage(1)
+            KeyCode.FONT -> LetterStyle.entries[k.index].let { l.onStyle(it); show(Page.LETTERS) }
             KeyCode.SHIFT, KeyCode.DELETE -> {}
         }
     }
@@ -943,6 +1108,8 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
     private fun use(t: Tool) = when (t) {
         Tool.CLIPBOARD -> show(Page.CLIPS)
         Tool.EDIT_TEXT -> show(Page.EDIT)
+        Tool.FONTS -> show(Page.FONTS)
+        Tool.EMOJI -> show(Page.EMOJI)
         else -> { listener?.onTool(t); Unit }
     }
 
@@ -962,7 +1129,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
     }
 
     private fun tapBar(i: Int) {
-        if (suggestions.items.isEmpty()) tools.getOrNull(i)?.let(::use)
+        if (suggestions.items.isEmpty()) bar.getOrNull(i)?.let(::use)
         else if (i < suggestions.items.size) listener?.onSuggestion(suggestions, i)
     }
 
@@ -1004,16 +1171,17 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
         when (k.code) {
             KeyCode.SPACE -> { movingCursor = true; cursorX = lastX; listener?.onFeedback(Feel.TICK); invalidate() }
             KeyCode.EMOJI -> { longDone = true; listener?.onPicker() }
+            KeyCode.LANGUAGE -> { longDone = true; listener?.onLanguages() }
             KeyCode.CHAR -> alternatesOf(k)?.let { openAlternates(it, k.centerX, k.y, 38 * dp, false) }
             else -> {}
         }
     }
 
     internal fun alternatesOf(k: Key): List<String>? {
-        val s = KeyboardLayout.ALTERNATES[k.label] ?: return null
-        if (style.numberRow && s.length == 1 && s[0].isDigit()) return null
-        val capital = page == Page.LETTERS && shift > SHIFT_OFF
-        return s.map { if (capital && it != 'ß') upper(it.toString()) else it.toString() }
+        val s = layout?.behind(k).orEmpty()
+        if (s.isEmpty()) return null
+        val capital = page == Page.LETTERS && shift > SHIFT_OFF && language.cased
+        return s.map { if (capital) language.upper(it.toString()) else it.toString() }
     }
 
     private fun openAlternates(list: List<String>, x: Float, y: Float, cell: Float, fromEmoji: Boolean) {
@@ -1037,13 +1205,11 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
 
     private fun writeSwipe() {
         val l = layout ?: return
-        var unit = 0f
-        for (k in l.keys) if (k.code == KeyCode.CHAR && k.label[0] in 'a'..'z') {
-            val i = k.label[0] - 'a'
-            keyX[i] = k.centerX; keyY[i] = k.centerY
-            if (k.label == "g") unit = k.touchRight - k.touchLeft
+        for (k in l.keys) if (k.code == KeyCode.CHAR) {
+            val i = language.slot(k.label[0])
+            if (i >= 0) { keyX[i] = k.centerX; keyY[i] = k.centerY }
         }
-        listener?.onSwipe(trail, trailSize, keyX, keyY, unit)
+        listener?.onSwipe(trail, trailSize, keyX, keyY, l.letterWidth)
         listener?.onFeedback(Feel.TICK)
     }
 
@@ -1088,6 +1254,7 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
 
     internal fun holdKey(k: Key): Boolean = when {
         k.code == KeyCode.EMOJI -> { listener?.onPicker(); true }
+        k.code == KeyCode.LANGUAGE -> { listener?.onLanguages(); true }
         k.code == KeyCode.DELETE -> { listener?.onDelete(true); true }
         k.code == KeyCode.CHAR -> alternatesOf(k)?.let {
             down = k; lastX = k.centerX; openAlternates(it, k.centerX, k.y, 38 * dp, false); true } ?: false
@@ -1107,4 +1274,3 @@ class KeyboardView(context: Context, private val dp: Float) : View(context) {
     internal val density get() = dp
 }
 
-private val DIGITS = Array(10) { "1234567890"[it].toString() }

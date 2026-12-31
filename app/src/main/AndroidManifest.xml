@@ -40,6 +40,13 @@
             android:label="@string/app_name"
             android:theme="@style/Clear" />
 
+        <!-- A message sent as a picture. Closed to everyone but the app the person sent it to. -->
+        <provider
+            android:name=".PictureProvider"
+            android:authorities="${applicationId}.message"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <service
             android:name=".BoardService"
             android:exported="true"

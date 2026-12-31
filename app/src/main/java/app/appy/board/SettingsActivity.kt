@@ -79,7 +79,7 @@ class SettingsActivity : Activity() {
 
     private enum class Place(val title: String, val tab: Int) {
         HOME("AppyBoard", 0), LOOK("Look", 1), KEYS("Keys", 2), TYPING("Typing", 3),
-        TOOLBAR("Toolbar", -1), TRY("Try It", -1), TIPS("Tips", -1), PRIVACY("Private by Design", -1), ABOUT("About", -1)
+        TOOLBAR("Toolbar", -1), LANGUAGES("Languages", -1), TRY("Try It", -1), TIPS("Tips", -1), PRIVACY("Private by Design", -1), ABOUT("About", -1)
     }
 
     private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -100,6 +100,7 @@ class SettingsActivity : Activity() {
         Place.KEYS -> keys()
         Place.TYPING -> typing()
         Place.TOOLBAR -> toolbar()
+        Place.LANGUAGES -> languages()
         Place.TRY -> tryPage()
         Place.TIPS -> group("GOOD TO KNOW").run { for ((a, b) in TIPS) addView(line(a, b)) }
         Place.PRIVACY -> group("WHAT STAYS WITH YOU").run { for ((a, b) in PRIVACY) addView(line(a, b)) }
@@ -126,6 +127,7 @@ class SettingsActivity : Activity() {
         feedback = Feedback(this)
         dp = resources.displayMetrics.density
         place = Place.entries[state?.getInt("place") ?: 0]
+        if (state == null) asked(intent)?.let { place = it }
         ui = Ui(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
 
         link = ScrollLink(this)
@@ -210,6 +212,11 @@ class SettingsActivity : Activity() {
         }
     }
 
+    /** The keyboard can open a certain page. */
+    private fun asked(i: Intent?): Place? = i?.getStringExtra("place")?.let { name -> Place.entries.firstOrNull { it.name == name } }
+
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); asked(i)?.let { if (it != place) go(it) } }
+
     @Suppress("DEPRECATION")
     private fun bars() {
         window.statusBarColor = Color.TRANSPARENT
@@ -292,6 +299,8 @@ class SettingsActivity : Activity() {
         val s = Style.read(this)
         preview.setStyle(s.copy(glint = false, landscape = false, lift = min(s.lift, 12f)))
         preview.tools = Tool.order(prefs.getString(Tool.KEY, null))
+        preview.languages = Language.chosen(prefs.getString(Language.KEY, null))
+        preview.language = Language.now(preview.languages, prefs.getString(Language.NOW, null))
         preview.soundOn = Prefs.sounds(prefs)
         preview.vibrationOn = Prefs.vibrates(prefs)
         preview.measure(View.MeasureSpec.makeMeasureSpec(previewWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
@@ -305,7 +314,7 @@ class SettingsActivity : Activity() {
     private var previewWidth = 0
     private var previewHeight = 0
 
-    private fun hasPreview(p: Place) = p == Place.HOME || p == Place.LOOK || p == Place.KEYS || p == Place.TOOLBAR
+    private fun hasPreview(p: Place) = p == Place.HOME || p == Place.LOOK || p == Place.KEYS || p == Place.TOOLBAR || p == Place.LANGUAGES
 
     /** Every page starts with room for what stands over it. */
     private fun sizeSpace(v: Space, p: Place) {
@@ -390,7 +399,8 @@ class SettingsActivity : Activity() {
             })
             list.addView(c, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(14) })
         }
-        card(Triple(Icons.MENU, "Sort the Toolbar") { go(Place.TOOLBAR) }, Triple(Icons.LETTER, "Add a Font") { dock.choose(2); jump("LETTERS") },
+        card(Triple(Icons.LANGUAGES, "Languages") { go(Place.LANGUAGES) }, Triple(Icons.EFFECTS, "Press Effects") { dock.choose(2); jump("PRESS EFFECTS") },
+            Triple(Icons.MENU, "Sort the Toolbar") { go(Place.TOOLBAR) }, Triple(Icons.LETTER, "Add a Font") { dock.choose(2); jump("LETTERS") },
             Triple(Icons.SPEAKER, "Key Sounds") { dock.choose(2); jump("SOUND") }, Triple(3, "Voice Typing") { dock.choose(3); jump("VOICE") })
         card(Triple(Icons.KEYBOARD, "Try It") { go(Place.TRY) }, Triple(Icons.SPARK, "Tips") { go(Place.TIPS) },
             Triple(Icons.LOCK, "Private by Design") { go(Place.PRIVACY) }, Triple(Icons.INFO, "About") { go(Place.ABOUT) })
@@ -457,6 +467,8 @@ class SettingsActivity : Activity() {
         }
         group("YOUR KEYBOARD").apply {
             addView(row(Icons.PICTURE, "Backdrop and Glass", Prefs.SCENES[prefs.getInt("scene", 0).coerceIn(0, 11)]) { dock.choose(1) })
+            addView(row(Icons.LANGUAGES, "Languages", Language.chosen(prefs.getString(Language.KEY, null)).let { if (it.size == 1) it[0].name else "${it.size}" }) { go(Place.LANGUAGES) })
+            addView(row(Icons.EFFECTS, "Press Effects", Effects.NAMES[prefs.getInt(Effects.KEY, 0).coerceIn(0, 4)]) { dock.choose(2); jump("PRESS EFFECTS") })
             addView(row(Icons.KEYS, "Keys and Size", if (prefs.getBoolean("numbers", false)) "Number row" else "") { dock.choose(2) })
             addView(row(Icons.SPEAKER, "Sound and Touch", if (Prefs.sounds(prefs)) "On" else if (Prefs.vibrates(prefs)) "Vibration" else "Off") { dock.choose(2); jump("SOUND") })
             addView(row(Icons.PENCIL, "Typing", if (prefs.getBoolean("autocorrect", true)) "Auto-correct" else "") { dock.choose(3) })
@@ -521,6 +533,16 @@ class SettingsActivity : Activity() {
     }
 
     private fun keys() {
+        group("ICONS AND LAYOUT").apply {
+            choice(this, "Style", "icons", 0, listOf("AppyBoard", "Galaxy Style")) {
+                // Those keyboards always have their row of numbers. It can be switched off again below.
+                if (prefs.getInt("icons", 0) == 1) prefs.edit().putBoolean("numbers", true).apply()
+                show()
+            }
+            addView(label("Galaxy Style has round tool buttons, comma and full stop beside space, and emoji in the bar.", 13f, ui.dim)
+                .apply { setPadding(px(16), 0, px(16), px(8)) })
+        }
+        group("PRESS EFFECTS").apply { effects(this) }
         group("SIZE").apply {
             slider(this, "Keyboard Height", "height", 40)
             slider(this, "Raise From the Bottom", "lift", 0)
@@ -555,6 +577,9 @@ class SettingsActivity : Activity() {
             toggle(this, "Capital After a Full Stop", "", "autocap", true)
             toggle(this, "Double Space for a Full Stop", "", "period", true)
         }
+        group("LANGUAGES").apply {
+            addView(row(Icons.LANGUAGES, "Languages", Language.chosen(prefs.getString(Language.KEY, null)).joinToString(limit = 2) { it.name }) { go(Place.LANGUAGES) })
+        }
         group("VOICE").apply {
             addView(line("Voice to Text", "Tap the microphone in the bar over the keys. Your phone's own speech service listens, only until you stop speaking. It may use the internet if the language is not on your phone."))
             val now = Voice.LANGUAGES.indexOfFirst { it.first == prefs.getString("voiceLanguage", null) }.coerceAtLeast(0)
@@ -571,6 +596,83 @@ class SettingsActivity : Activity() {
             })
         }
     }
+
+    /** The languages of the keys. At least one always stays on. */
+    private fun languages() {
+        val chosen = Language.chosen(prefs.getString(Language.KEY, null)).toMutableList()
+        fun save(now: Language) = prefs.edit().putString(Language.KEY, chosen.joinToString(",") { it.code })
+            .putString(Language.NOW, (if (now in chosen) now else chosen[0]).code).apply()
+        group("ON YOUR KEYBOARD").addView(line("Changing Languages", "Tap the globe, or slide quickly along the space key."))
+        group("ALL LANGUAGES").apply {
+            for (l in Language.ALL) {
+                val switch = GlassSwitch(this@SettingsActivity, ui)
+                switch.isChecked = l in chosen
+                switch.contentDescription = l.english
+                switch.setOnCheckedChangeListener { v, on ->
+                    if (on) { if (l !in chosen) { chosen += l; save(l) } }
+                    else if (chosen.size == 1) { v.isChecked = true; Toast.makeText(this@SettingsActivity, "Keep at least one language", Toast.LENGTH_SHORT).show() }
+                    else { chosen -= l; save(Language.now(Language.ALL, prefs.getString(Language.NOW, null))) }
+                }
+                addView(LinearLayout(this@SettingsActivity).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = px(56)
+                    setPadding(px(16), px(7), px(16), px(7))
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(label(l.name, 16.5f, ui.text).apply { textDirection = View.TEXT_DIRECTION_LTR })
+                        if (l !== Language.ENGLISH) addView(label(l.english + if (l.words) "" else ", without suggestions", 13f, ui.dim))
+                    }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    addView(switch)
+                    setOnClickListener { switch.toggle() }
+                    isFocusable = false
+                })
+            }
+        }
+        column.addView(note("Hold a letter for its accents. In Hindi, Bengali and the like, shift shows the second half of the letters."))
+    }
+
+    /** How keys move and what flies off them. Every choice shows itself on the keyboard above. */
+    private fun effects(into: LinearLayout) {
+        val demo = { scroll.smoothScrollTo(0, 0); preview.postDelayed({ preview.perform() }, 380); Unit }
+        choice(into, "Key Movement", KeyMotion.KEY, KeyMotion.SQUISH, KeyMotion.NAMES) { demo() }
+        into.addView(name("When You Press"))
+        val now = prefs.getInt(Effects.KEY, Effects.OFF).coerceIn(0, Effects.OWN)
+        val has = Effects.hasOwn(this)
+        into.addView(strip(Effects.NAMES.mapIndexedNotNull { i, s ->
+            if (i == Effects.OWN && !has) null
+            else chip(s, i == now).also { v -> v.isSelected = i == now; v.setOnClickListener { prefs.edit().putInt(Effects.KEY, i).apply(); show(null, false); demo() } }
+        }))
+        if (now != Effects.OFF) {
+            slider(into, "How Many", "effectAmount", 50)
+            slider(into, "How Big", "effectSize", 50)
+        }
+        into.addView(row(Icons.PICTURE, "Add a Picture", "PNG, WebP or JPG") {
+            val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+            try { @Suppress("DEPRECATION") startActivityForResult(pick, EFFECT) }
+            catch (e: ActivityNotFoundException) { Toast.makeText(this, "No picture picker found", Toast.LENGTH_SHORT).show() }
+        })
+        into.addView(label("Your own stickers, emotes or textures, up to ${Effects.PICTURES}. Pictures with a see-through background look best.", 13f, ui.dim)
+            .apply { setPadding(px(16), 0, px(16), px(8)) })
+        if (now == Effects.OWN && has) choice(into, "How My Pictures Move", "effectMove", Effects.FLOAT, Effects.MOVES) { demo() }
+        if (has) into.addView(action("Remove My Pictures") {
+            Effects.folder(this).deleteRecursively()
+            val e = prefs.edit().putLong("effectAt", System.currentTimeMillis())
+            if (now == Effects.OWN) e.putInt(Effects.KEY, Effects.OFF)
+            e.apply()
+            show(null, false)
+        })
+    }
+
+    private fun keepEffect(uri: Uri) = Thread({
+        val why = try { Effects.add(this) { contentResolver.openInputStream(uri) }; null }
+            catch (e: IOException) { e.message } catch (e: SecurityException) { "" }
+        runOnUiThread {
+            if (why == null) {
+                prefs.edit().putLong("effectAt", System.currentTimeMillis()).putInt(Effects.KEY, Effects.OWN).apply()
+                if (!isDestroyed) { if (place == Place.KEYS) show(); scroll.smoothScrollTo(0, 0); preview.postDelayed({ preview.perform() }, 420) }
+            } else Toast.makeText(this, if (why == "full") "That is ${Effects.PICTURES} already. Remove them to start again" else "Could not open that picture", Toast.LENGTH_LONG).show()
+        }
+    }, "appyboard-effect").start()
 
     /** The order of the tools in the bar over the keys, put right by dragging. */
     private fun toolbar() {
@@ -591,7 +693,7 @@ class SettingsActivity : Activity() {
                 setPadding(px(14), 0, px(14), 0)
                 minimumHeight = px(52)
                 isFocusable = true
-                addView(IconView(this@SettingsActivity, t.ordinal, ui.text, .9f), LinearLayout.LayoutParams(px(28), px(28)))
+                addView(IconView(this@SettingsActivity, t.art, ui.text, .9f), LinearLayout.LayoutParams(px(28), px(28)))
                 addView(label(t.label, 16f, ui.text), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = px(13) })
                 addView(where)
                 addView(IconView(this@SettingsActivity, Icons.GRIP, ui.dim, 1f), LinearLayout.LayoutParams(px(26), px(26)).apply { leftMargin = px(10) })
@@ -825,6 +927,7 @@ class SettingsActivity : Activity() {
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(request, result, data)
         val uri = data?.data
+        if (request == EFFECT) { if (result == RESULT_OK && uri != null) keepEffect(uri); return }
         if (request == FONT) { if (result == RESULT_OK && uri != null) keepFont(uri); return }
         if (request in SOUND until SOUND + SoundPack.OWN_KEYS.size && result == RESULT_OK && uri != null) {
             Thread({
@@ -1034,14 +1137,19 @@ class SettingsActivity : Activity() {
         /** Height of the heading, dp. */
         const val HEAD = 62
         const val FONT = 40
+        const val EFFECT = 41
         const val PHOTO = 7
         const val SOUND = 20
         val MIXES = listOf(Mix("Balanced", 50, 50, 40, 40, true), Mix("Crystal", 100, 90, 55, 45, true),
             Mix("Bubble", 70, 100, 100, 55, true), Mix("Frosted", 22, 30, 40, 40, true), Mix("Solid", 0, 0, 25, 35, true),
             Mix("Floating Letters", 60, 50, 40, 40, false))
         val LOOKS = ("scene theme accent hue1 hue2 blur dim ripples glint clear bend radius gap borders height lift label font fontFile " +
-            "hand numbers hints capsLabels popup prism lens glass").split(' ')
-        val TIPS = listOf("Move the cursor" to "Hold space and slide.", "Delete whole words" to "Slide left from delete.",
+            "hand numbers hints capsLabels popup prism lens glass icons press effect effectMove effectAmount effectSize").split(' ')
+        val TIPS = listOf("Fancy letters in any app" to "Tap Aa over the keys and pick a style. Plain brings the usual letters back. Friends see it without AppyBoard. Screen readers can stumble over such letters, so keep important messages plain.",
+            "Change what you already wrote" to "Select the text, then pick a letter style.",
+            "Send your own font" to "Write the message, tap the four squares, then Fonts and As picture. It uses the font chosen under Keys, in apps that take pictures from a keyboard.",
+            "Another language" to "Tap the globe, or slide quickly along the space key.",
+"Move the cursor" to "Hold space and slide.", "Delete whole words" to "Slide left from delete.",
             "Numbers and accents" to "Hold a letter.", "Skin tones" to "Hold an emoji of a hand or a person.",
             "Write by swiping" to "Draw through the letters. Backspace takes the whole word away.",
             "Tools over the keys" to "Drag them into your own order under Sort the Toolbar. The rest are behind the four squares.",
@@ -1051,6 +1159,7 @@ class SettingsActivity : Activity() {
             "Words it learns" to "They stay on this phone and are left out of backups.",
             "Your voice" to "The microphone is used only after you tap it. Your phone's speech service, not AppyBoard, turns it into text, and may use the internet to do so.",
             "Passwords and private fields" to "Nothing is learned or remembered: no words, no emoji, no copied text.",
+            "Messages sent as a picture" to "Made on this phone. Only the last one is kept, until the next, and only the app you sent it to may open it.",
             "The clipboard" to "Kept in memory only, and gone when the phone restarts.")
     }
 }
